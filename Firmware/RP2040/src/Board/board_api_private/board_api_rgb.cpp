@@ -14,6 +14,8 @@ WS2812& get_ws2812() {
 }
 
 void init() {
+    pio_sm_claim(pio1, 0);
+    
 #if defined(RGB_PWR_PIN)
     gpio_init(RGB_PWR_PIN);
     gpio_set_dir(RGB_PWR_PIN, GPIO_OUT);

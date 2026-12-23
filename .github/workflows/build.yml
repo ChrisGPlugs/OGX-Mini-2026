@@ -123,6 +123,15 @@ jobs:
             git clone --branch 2.1.0 --depth 1 --recurse-submodules \
               https://github.com/raspberrypi/pico-sdk.git '$SDK'"
 
+      - name: Patch Pico SDK for GCC 15 compatibility
+        run: |
+          SDK="Firmware/external/pico-sdk"
+          for HEADER in pio_types.h output_format.h; do
+            FILE="$SDK/tools/pioasm/$HEADER"
+            if ! grep -q '#include <cstdint>' "$FILE"; then
+              sed -i '1i#include <cstdint>' "$FILE"
+            fi
+          done
       - name: Build ${{ matrix.board }}
         working-directory: Firmware/RP2040
         run: |

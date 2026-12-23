@@ -9,6 +9,28 @@ on:
   pull_request:
     branches: [master, develop]
   workflow_dispatch:
+    inputs:
+      board:
+        description: 'Select board to build'
+        required: true
+        default: 'PI_PICOW'
+        type: choice
+        options:
+          - ALL
+          - PI_PICO
+          - PI_PICO2
+          - PI_PICOW
+          - PI_PICO2W
+          - RP2040_ZERO
+          - RP2350_ZERO
+          - RP2350_USB_A
+          - RP2040_XIAO
+          - RP2354
+          - OGX_LIVE
+          - ADAFRUIT_FEATHER
+          - EXTERNAL_4CH_I2C
+          - ESP32_BLUEPAD32_I2C
+          - ESP32_BLUERETRO_I2C
 
 permissions:
   contents: write
@@ -37,25 +59,11 @@ jobs:
     # hung download or build is retried instead of losing that board's UF2. A normal run
     # takes 3-5 minutes; this only bounds the worst case.
     timeout-minutes: 90
+    
     strategy:
       fail-fast: false
       matrix:
-        board:
-          # Maintainer-supported / commonly flashed boards
-          - PI_PICO
-          - PI_PICO2
-          - PI_PICOW
-          - PI_PICO2W
-          - RP2040_ZERO
-          - RP2350_ZERO
-          - RP2350_USB_A
-          - RP2040_XIAO
-          - RP2354
-          - OGX_LIVE
-          - ADAFRUIT_FEATHER
-          - EXTERNAL_4CH_I2C
-          - ESP32_BLUEPAD32_I2C
-          - ESP32_BLUERETRO_I2C
+        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.board != 'ALL' && format('["{0}"]', inputs.board) || '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","ESP32_BLUERETRO_I2C"]') }}
 
     steps:
       - name: Checkout

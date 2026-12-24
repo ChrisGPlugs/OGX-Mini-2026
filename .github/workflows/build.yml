@@ -58,6 +58,12 @@ jobs:
           g++ -std=c++20 -Wall -Wextra -Werror -I Firmware/RP2040/src \
             Firmware/RP2040/tests/rgb_status_test.cpp -o /tmp/rgb_status_test
           /tmp/rgb_status_test
+          g++ -std=c++20 -I Firmware/RP2040/src -DCONFIG_OGXM_BOARD_ESP32_BLUEPAD32_I2C=1 \
+            Firmware/RP2040/tests/dynamight_pins_test.cpp -o /tmp/generic_hybrid_pins
+          /tmp/generic_hybrid_pins
+          g++ -std=c++20 -I Firmware/RP2040/src -DCONFIG_OGXM_BOARD_ESP32_BLUEPAD32_I2C=1 \
+            -DCONFIG_OGXM_DYNAMIGHT_DVD_DONGLE=1 Firmware/RP2040/tests/dynamight_pins_test.cpp -o /tmp/dynamight_pins
+          /tmp/dynamight_pins
 
   build:
     name: Build ${{ matrix.board }}

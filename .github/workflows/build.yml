@@ -1,13 +1,13 @@
 name: Build and Release
 
-# Builds Release UF2s for supported boards on every push/PR, and publishes
-# GitHub Releases with those UF2s when pushing to master or develop.
+# Validate the NeoPixel development branch, build selected boards manually,
+# and publish complete prereleases only when explicitly requested.
 
 on:
   push:
-    branches: [master, develop]
+    branches: [ChrisGPlugs-NeoPixel-PicoW]
   pull_request:
-    branches: [master, develop]
+    branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:
     inputs:
       board:
@@ -33,12 +33,18 @@ on:
           - DYNAMIGHT_DVD_DONGLE
           - ESP32_BLUERETRO_I2C
 
+      publish_release:
+        description: 'Publish a NeoPixel prerelease (always builds ALL boards)'
+        required: true
+        default: false
+        type: boolean
+
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && (inputs.publish_release && 'release' || github.run_id) || github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   # Rules learnt from bugs that only showed on hardware (.github/scripts/check_firmware_rules.py).
@@ -49,6 +55,10 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      - name: Check release branch
+        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        run: test "$GITHUB_REF" = refs/heads/ChrisGPlugs-NeoPixel-PicoW
 
       - name: Check firmware rules
         run: python3 .github/scripts/check_firmware_rules.py
@@ -65,18 +75,31 @@ jobs:
             -DCONFIG_OGXM_DYNAMIGHT_DVD_DONGLE=1 Firmware/RP2040/tests/dynamight_pins_test.cpp -o /tmp/dynamight_pins
           /tmp/dynamight_pins
 
+      - name: Check out companion WebApp contract
+        uses: actions/checkout@v4
+        with:
+          repository: ChrisGPlugs/OGX-Mini-2026-WebApp
+          ref: ChrisGPlugs-NeoPixel-Settings
+          path: companion-webapp
+          sparse-checkout: tests/contract
+          persist-credentials: false
+
+      - name: Verify shared RGB protocol contract
+        run: diff -u Firmware/RP2040/tests/contract/rgb_webapp_contract.json companion-webapp/tests/contract/rgb_webapp_contract.json
+
   build:
+    needs: rules
     name: Build ${{ matrix.board }}
     runs-on: ubuntu-latest
     # Each step below retries on its own (up to 5 attempts, each with a time limit), so a
     # hung download or build is retried instead of losing that board's UF2. A normal run
     # takes 3-5 minutes; this only bounds the worst case.
     timeout-minutes: 90
-    
+
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.board != 'ALL' && format('["{0}"]', inputs.board) || '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]') }}
+        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]') }}
 
     steps:
       - name: Checkout
@@ -208,8 +231,10 @@ jobs:
 
   release:
     name: Publish GitHub Release
-    needs: build
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/master' || github.ref == 'refs/heads/develop')
+    needs: [rules, build]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW'
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
 
     steps:
@@ -229,23 +254,18 @@ jobs:
           mkdir -p release-files
           find artifacts -type f \( -name '*.uf2' -o -name '*.combined.bin' \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
+          test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 15
+          test -s release-files/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
 
           FW_VERSION=$(sed -n 's/^set(FW_VERSION "\(.*\)")/\1/p' Firmware/FWDefines.cmake | head -1)
+          test -n "$FW_VERSION"
           SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           BRANCH="${{ github.ref_name }}"
 
-          if [ "$BRANCH" = "master" ]; then
-            TAG="${FW_VERSION}-${SHORT_SHA}"
-            NAME="OGX-Mini ${FW_VERSION} (${SHORT_SHA})"
-            echo "prerelease=false" >> "$GITHUB_OUTPUT"
-            echo "make_latest=true" >> "$GITHUB_OUTPUT"
-          else
-            # Rolling develop prerelease (same tag updated each push)
-            TAG="develop-latest"
-            NAME="OGX-Mini develop (${FW_VERSION}, ${SHORT_SHA})"
-            echo "prerelease=true" >> "$GITHUB_OUTPUT"
-            echo "make_latest=false" >> "$GITHUB_OUTPUT"
-          fi
+          TAG="${FW_VERSION}-neopixel-${SHORT_SHA}"
+          NAME="OGX-Mini ${FW_VERSION} NeoPixel (${SHORT_SHA})"
+          echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          echo "make_latest=false" >> "$GITHUB_OUTPUT"
 
           echo "fw_version=${FW_VERSION}" >> "$GITHUB_OUTPUT"
           echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
@@ -257,11 +277,11 @@ jobs:
             echo
             echo "- Branch: \`${BRANCH}\`"
             echo "- Commit: [\`${SHORT_SHA}\`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})"
-            echo "- Built automatically by GitHub Actions"
+            echo "- Experimental NeoPixel prerelease: hardware validation required."
             echo
-            echo "### UF2 files"
+            echo "### Firmware files"
             echo
-            for f in release-files/*.uf2; do
+            for f in release-files/*.uf2 release-files/*.combined.bin; do
               echo "- \`$(basename "$f")\`"
             done
           } > release-notes.md
@@ -270,6 +290,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
+          target_commitish: ${{ github.sha }}
           name: ${{ steps.meta.outputs.name }}
           body_path: release-notes.md
           draft: false

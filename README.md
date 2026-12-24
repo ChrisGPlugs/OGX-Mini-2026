@@ -1,4 +1,15 @@
-# OGX-Mini 2026
+# OGX-Mini 2026 — ChrisGPlugs NeoPixel fork
+
+This experimental fork adds configurable RGB status LEDs and a DynaMight DVD dongle build target. See the [RGB status LED guide](Firmware/RP2040/docs/RGB_Status_LED.md) and [DynaMight guide](Firmware/RP2040/docs/DynaMight_DVD_Dongle.md). Firmware and hardware compatibility still require validation.
+
+- [NeoPixel firmware prereleases](https://github.com/ChrisGPlugs/OGX-Mini-2026/releases)
+- [NeoPixel settings WebApp](https://chrisgplugs.github.io/OGX-Mini-2026-WebApp/) ([source](https://github.com/ChrisGPlugs/OGX-Mini-2026-WebApp))
+- [Upstream MegaCadeDev firmware](https://github.com/MegaCadeDev/OGX-Mini-2026) — the original project support policy and donation links below belong to the upstream maintainer.
+
+### Builds and releases
+
+Pushes and pull requests targeting `ChrisGPlugs-NeoPixel-PicoW` run firmware rules, RGB and pin tests, the companion protocol contract comparison, and builds for Pico W, Pico 2 W, RP2040-Zero and DynaMight. In **Actions → Build and Release → Run workflow**, select an individual board or `ALL` to download build artifacts without publishing. Select `publish_release` to build all 15 targets and publish a NeoPixel prerelease only after all checks and builds pass. DynaMight releases include the matching ESP32 binary. Do not flash that binary onto unrelated hardware.
+
 
 **Support development** — If this firmware helps you, consider **[donating on Ko-fi](https://ko-fi.com/megacadedev)**. Donations fund hardware I can test on (see [Support policy](#support-policy)).
 
@@ -37,7 +48,7 @@ Unofficial clones, random AliExpress spin-offs, or homebrew PCBs that only “lo
 2. Open a GitHub issue only after reading **[Support issue requirements](Firmware/RP2040/docs/Support_Issue_Requirements.md)** and including **every** required field. Incomplete reports **may be closed or delayed**.
 3. Out-of-scope **boards:** clone → fix → pull request. Out-of-scope **controllers:** arrange donation or shipment first — otherwise the request will be closed as out of scope.
 
-[**Visit the web app here**](https://megacadedev.github.io/OGX-Mini-2026-WebApp/) to change your mappings and deadzone settings. To pair the OGX-Mini with the web app via USB, plug your controller in, then connect it to your PC, hold **Start + Left Bumper + Right Bumper** to enter web app mode. Click "Connect via USB" in the web app and select the OGX-Mini. You can also pair via Bluetooth, no extra steps are needed in that case. The web app also shows each controller's link health and saves a diagnostics report to attach to support issues: see the [Web app guide](Firmware/RP2040/docs/Web_App_Guide.md). 
+[**Visit the NeoPixel web app here**](https://chrisgplugs.github.io/OGX-Mini-2026-WebApp/) to change your mappings and deadzone settings. To pair the OGX-Mini with the web app via USB, plug your controller in, then connect it to your PC, hold **Start + Left Bumper + Right Bumper** to enter web app mode. Click "Connect via USB" in the web app and select the OGX-Mini. You can also pair via Bluetooth, no extra steps are needed in that case. The web app also shows each controller's link health and saves a diagnostics report to attach to support issues: see the [Web app guide](Firmware/RP2040/docs/Web_App_Guide.md). 
 
 [**Join the discord here!**](https://discord.gg/HhZuSaSc4)
 

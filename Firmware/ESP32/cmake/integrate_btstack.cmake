@@ -5,7 +5,7 @@ function(integrate_btstack EXTERNAL_DIR)
         message(STATUS "External directory found: ${EXTERNAL_DIR}")
     endif()
 
-    set(PROJECT_COMPONENTS ${CMAKE_CURRENT_LIST_DIR}/components)
+    set(PROJECT_COMPONENTS "${CMAKE_CURRENT_SOURCE_DIR}/components")
     set(BTSTACK_DIR ${EXTERNAL_DIR}/bluepad32/external/btstack)
     set(PROJECT_BTSTACK ${PROJECT_COMPONENTS}/btstack)
     
@@ -32,17 +32,18 @@ function(integrate_btstack EXTERNAL_DIR)
 
         message(STATUS "Integrating BTStack with project")
         execute_process(
-            COMMAND ${Python3_EXECUTABLE} ${BTSTACK_SCRIPT_PATH} ${BTSTACK_DIR} ${PROJECT_COMPONENTS}
-            WORKING_DIRECTORY ${BTSTACK_SCRIPT_PATH}/..
+            COMMAND "${Python3_EXECUTABLE}" "${BTSTACK_SCRIPT_PATH}" "${BTSTACK_DIR}" "${PROJECT_COMPONENTS}"
+            # The script is a file, not a directory; script.py/.. fails on Linux.
+            WORKING_DIRECTORY "${PROJECT_COMPONENTS}"
             RESULT_VARIABLE PYTHON_RESULT
             OUTPUT_VARIABLE PYTHON_OUTPUT
             ERROR_VARIABLE PYTHON_ERROR
         )
 
-        if(PYTHON_RESULT EQUAL 0)
+        if("${PYTHON_RESULT}" STREQUAL "0")
             message(STATUS "BTStack integration successful:\n${PYTHON_OUTPUT}")
         else()
-            message(FATAL_ERROR "BTStack integration failed:\n${PYTHON_ERROR}")
+            message(FATAL_ERROR "BTStack integration failed (${PYTHON_RESULT}):\n${PYTHON_OUTPUT}\n${PYTHON_ERROR}")
         endif()
     endif()
     

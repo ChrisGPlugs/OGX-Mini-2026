@@ -90,13 +90,23 @@
 
 #elif defined(CONFIG_OGXM_BOARD_ESP32_BLUEPAD32_I2C)
     #define OGXM_BOARD          ESP32_BLUEPAD32_I2C
-    #define I2C_SDA_PIN         18
-    #define I2C_SCL_PIN         19
-    #define UART0_TX_PIN        16
-    #define UART0_RX_PIN        17
-    #define MODE_SEL_PIN        21
-    #define ESP_PROG_PIN        20 // ESP32 IO0
-    #define ESP_RST_PIN         8  // ESP32 EN
+    #if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+        #define I2C_SDA_PIN     6
+        #define I2C_SCL_PIN     7
+        #define UART0_TX_PIN    12
+        #define UART0_RX_PIN    13
+        #define MODE_SEL_PIN    3
+        #define ESP_PROG_PIN    15
+        #define ESP_RST_PIN     8
+    #else
+        #define I2C_SDA_PIN         18
+        #define I2C_SCL_PIN         19
+        #define UART0_TX_PIN        16
+        #define UART0_RX_PIN        17
+        #define MODE_SEL_PIN        21
+        #define ESP_PROG_PIN        20 // ESP32 IO0
+        #define ESP_RST_PIN         8  // ESP32 EN
+    #endif
 
     #if MAX_GAMEPADS > 1
         #undef MAX_GAMEPADS

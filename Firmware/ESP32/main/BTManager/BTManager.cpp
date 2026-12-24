@@ -6,12 +6,14 @@
 #include "sdkconfig.h"
 #include "Board/ogxm_log.h"
 #include "Board/board_api.h"
+#include "Board/ExtRgb.h"
 #include "BTManager/BTManager.h"
 #include "BLEServer/BLEServer.h"
 
 void BTManager::run_task()
 {
-    board_api::init_board(); 
+    board_api::init_board();
+    ext_rgb::initialize();
     UserSettings::get_instance().initialize_flash();
 
     for (uint8_t i = 0; i < MAX_GAMEPADS; ++i)
@@ -24,7 +26,11 @@ void BTManager::run_task()
         static_cast<i2c_port_t>(CONFIG_I2C_PORT), 
         static_cast<gpio_num_t>(CONFIG_I2C_SDA_PIN), 
         static_cast<gpio_num_t>(CONFIG_I2C_SCL_PIN),  
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+        400000 // RP2040 slave's documented bus rate
+#else
         CONFIG_I2C_BAUDRATE
+#endif
     );
 
     xTaskCreatePinnedToCore(
@@ -51,6 +57,17 @@ void BTManager::run_task()
     btstack_run_loop_set_timer(&led_timer, LED_TIME_MS);
     btstack_run_loop_add_timer(&led_timer);
 
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    btstack_timer_source_t rgb_timer{};
+    rgb_timer.process = [](btstack_timer_source* ts) {
+        auto& manager = get_instance();
+        manager.i2c_driver_.exchange_rgb(0x01, manager.any_connected());
+        btstack_run_loop_set_timer(ts, 50);
+        btstack_run_loop_add_timer(ts);
+    };
+    btstack_run_loop_set_timer(&rgb_timer, 50);
+    btstack_run_loop_add_timer(&rgb_timer);
+#endif
     btstack_timer_source_t driver_update_timer;
     driver_update_timer.process = driver_update_timer_cb;
     driver_update_timer.context = nullptr;

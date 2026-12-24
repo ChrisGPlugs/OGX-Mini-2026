@@ -67,11 +67,20 @@ static std::atomic<bool> rgb_wired_connected{false};
 static rgb_status::Animation rgb_animation;
 static bool rgb_managed = false; // guarded by gpio_mutex_
 static rgb_status::Colour rgb_last{128, 0, 0}; // same as driver initialization
+#if defined(CONFIG_EN_RGB_REMOTE)
+// Core1's I2C IRQ must never acquire a mutex held by Core0.
+static std::atomic<uint32_t> rgb_remote{0};
+uint32_t get_remote_rgb() { return rgb_remote.load(std::memory_order_relaxed); }
+#endif
 static void write_rgb(rgb_status::Colour c) {
+#if defined(CONFIG_EN_RGB_REMOTE)
+    rgb_remote.store(uint32_t(c.r) | (uint32_t(c.g) << 8) | (uint32_t(c.b) << 16), std::memory_order_relaxed);
+#else
     if (!(c == rgb_last) && board_api_rgb::set_led) {
         board_api_rgb::set_led(c.r, c.g, c.b);
         rgb_last = c;
     }
+#endif
 }
 void set_rgb_settings(rgb_status::Settings settings) {
     if (!rgb_status::valid(settings)) return;

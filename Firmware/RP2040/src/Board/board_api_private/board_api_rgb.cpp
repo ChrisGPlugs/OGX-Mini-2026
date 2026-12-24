@@ -1,5 +1,5 @@
 #include "Board/Config.h"
-#if defined(CONFIG_EN_RGB)
+#if defined(CONFIG_EN_RGB) && !defined(CONFIG_EN_RGB_REMOTE)
 
 #include <hardware/gpio.h>
 

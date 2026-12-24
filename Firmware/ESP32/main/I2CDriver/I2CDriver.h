@@ -20,7 +20,7 @@ public:
         true;
 #endif
 
-    enum class PacketID : uint8_t { UNKNOWN = 0, SET_PAD, GET_PAD, SET_DRIVER };
+    enum class PacketID : uint8_t { UNKNOWN = 0, SET_PAD, GET_PAD, SET_DRIVER, RGB_STATUS = 4 };
     enum class PacketResp : uint8_t { OK = 1, ERROR };
 
     #pragma pack(push, 1)
@@ -64,6 +64,9 @@ public:
 
     void write_packet(uint8_t address, const PacketIn& data_in);
     void read_packet(uint8_t address, std::function<void(const PacketOut&)> callback);
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    void exchange_rgb(uint8_t address, bool connected);
+#endif
 
 private:
     using TaskQueue = RingBuffer<std::function<void()>, CONFIG_I2C_RING_BUFFER_SIZE>;

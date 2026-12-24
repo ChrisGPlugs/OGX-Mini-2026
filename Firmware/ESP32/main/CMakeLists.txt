@@ -5,6 +5,7 @@ idf_component_register(
         "main.c" 
         "main.cpp"
         "Board/board_api.cpp"
+        "Board/ExtRgb.cpp"
         "BTManager/BTManager.cpp"
         "BTManager/BTManager_BP32.cpp"
         "BLEServer/BLEServer.cpp"
@@ -27,3 +28,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
         FIRMWARE_NAME=\"${FW_NAME}\"
         FIRMWARE_VERSION=\"${FW_VERSION}\"
 )
+
+option(OGXM_DYNAMIGHT_DVD_DONGLE "DynaMight DVD dongle BT ESP32 firmware" OFF)
+if(OGXM_DYNAMIGHT_DVD_DONGLE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE OGXM_DYNAMIGHT_DVD_DONGLE=1)
+endif()

@@ -19,6 +19,9 @@ namespace board_api {
     void preview_rgb(bool active, rgb_status::Colour colour = {});
     void update_rgb_status(rgb_status::Mode mode);
     void poll_wired_rgb();
+#if defined(CONFIG_EN_RGB_REMOTE)
+    uint32_t get_remote_rgb();
+#endif
 #endif
 
     namespace usb {

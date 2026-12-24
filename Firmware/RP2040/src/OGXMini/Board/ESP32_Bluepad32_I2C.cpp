@@ -3,6 +3,7 @@
 #if (OGXM_BOARD == ESP32_BLUEPAD32_I2C)
 
 #include <cstring>
+#include <atomic>
 #include <pico/multicore.h>
 #include <pico/i2c_slave.h>
 #include <hardware/gpio.h>
@@ -24,7 +25,8 @@ enum class PacketID : uint8_t {
     UNKNOWN = 0, 
     SET_PAD, 
     GET_PAD, 
-    SET_DRIVER 
+    SET_DRIVER,
+    RGB_STATUS = 4
 };
 
 #pragma pack(push, 1)
@@ -53,6 +55,10 @@ constexpr uint8_t I2C_ADDR = 0x01;
 
 static Gamepad _gamepads[MAX_GAMEPADS];
 static bool _uart_bridge_mode = false;
+#if defined(CONFIG_EN_RGB_REMOTE)
+static std::atomic<bool> rgb_connected{false};
+static std::atomic<uint32_t> rgb_last_status_ms{0};
+#endif
 
 static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
     static size_t count = 0;
@@ -78,6 +84,14 @@ static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
                         _gamepads[packet_in.index].set_pad_in(i2c_pad_from_wire(packet_in.pad_in));
                     }
                     break;
+#if defined(CONFIG_EN_RGB_REMOTE)
+                case PacketID::RGB_STATUS:
+                    if (count == sizeof(PacketIn) && packet_in.packet_len == sizeof(PacketIn)) {
+                        rgb_last_status_ms.store(board_api::ms_since_boot(), std::memory_order_relaxed);
+                        rgb_connected.store(packet_in.pad_in.dpad == 1, std::memory_order_relaxed);
+                    }
+                    break;
+#endif
                 case PacketID::SET_DRIVER:
                     if (packet_in.device_type != DeviceDriverType::NONE &&
                         packet_in.device_type != current_device_type) {
@@ -101,6 +115,14 @@ static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
                 packet_out.index = packet_in.index;
                 packet_out.pad_out = _gamepads[packet_in.index].get_pad_out();
             }
+#if defined(CONFIG_EN_RGB_REMOTE)
+            {
+                const uint32_t rgb = board_api::get_remote_rgb();
+                packet_out.reserved[0] = uint8_t(rgb);
+                packet_out.reserved[1] = uint8_t(rgb >> 8);
+                packet_out.reserved[2] = uint8_t(rgb >> 16);
+            }
+#endif
             i2c_write_raw_blocking( i2c, 
                                     reinterpret_cast<const uint8_t*>(&packet_out), 
                                     packet_out.packet_len);
@@ -162,6 +184,9 @@ void esp32_bp32_i2c::initialize() {
 
     UserSettings& user_settings = UserSettings::get_instance();
     user_settings.initialize_flash();
+#if defined(CONFIG_EN_RGB_REMOTE)
+    user_settings.load_rgb_colour();
+#endif
 
     //MODE_SEL_PIN is used to determine if UART bridge should be run
     _uart_bridge_mode = 
@@ -188,9 +213,29 @@ void esp32_bp32_i2c::run() {
     DeviceDriver* device_driver = DeviceManager::get_instance().get_driver();
 
     tud_init(BOARD_TUD_RHPORT);
+#if defined(CONFIG_EN_RGB_REMOTE)
+    // Core0 owns the animation and flash. All LED traffic is read by ESP32.
+    uint32_t last_rgb_ms = 0;
+#endif
 
     while (true) {
         TaskQueue::Core0::process_tasks();
+#if defined(CONFIG_EN_RGB_REMOTE)
+        const uint32_t now = board_api::ms_since_boot();
+        if (now - last_rgb_ms >= rgb_status::poll_ms) {
+            last_rgb_ms = now;
+            const bool connected = rgb_connected.load(std::memory_order_relaxed) &&
+                now - rgb_last_status_ms.load(std::memory_order_relaxed) < 1000;
+            board_api::set_led(connected);
+            if (connected) UserSettings::get_instance().check_rgb_colour_combo(_gamepads[0]);
+            else {
+                // Release the colour combo on disconnect without dispatching stale input.
+                static Gamepad empty;
+                UserSettings::get_instance().check_rgb_colour_combo(empty);
+            }
+            board_api::poll_wired_rgb();
+        }
+#endif
 
         for (uint8_t i = 0; i < MAX_GAMEPADS; ++i) {
             device_driver->process(i, _gamepads[i]);

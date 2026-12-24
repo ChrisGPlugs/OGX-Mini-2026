@@ -30,6 +30,7 @@ on:
           - ADAFRUIT_FEATHER
           - EXTERNAL_4CH_I2C
           - ESP32_BLUEPAD32_I2C
+          - DYNAMIGHT_DVD_DONGLE
           - ESP32_BLUERETRO_I2C
 
 permissions:
@@ -52,6 +53,12 @@ jobs:
       - name: Check firmware rules
         run: python3 .github/scripts/check_firmware_rules.py
 
+      - name: Test RGB settings and protocol
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror -I Firmware/RP2040/src \
+            Firmware/RP2040/tests/rgb_status_test.cpp -o /tmp/rgb_status_test
+          /tmp/rgb_status_test
+
   build:
     name: Build ${{ matrix.board }}
     runs-on: ubuntu-latest
@@ -63,7 +70,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.board != 'ALL' && format('["{0}"]', inputs.board) || '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","ESP32_BLUERETRO_I2C"]') }}
+        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.board != 'ALL' && format('["{0}"]', inputs.board) || '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]') }}
 
     steps:
       - name: Checkout
@@ -165,6 +172,27 @@ jobs:
           fi
           cp -v "$UF2" "$OUT_DIR/"
 
+      - name: Build matching ESP32 firmware (DynaMight)
+        if: matrix.board == 'DYNAMIGHT_DVD_DONGLE'
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$GITHUB_WORKSPACE:/project" -w /project/Firmware/ESP32 \
+            espressif/idf:v5.1.6 bash -ec '
+              git config --global --add safe.directory "*"
+              idf.py -B /project/build-dynamight-esp32 -DOGXM_DYNAMIGHT_DVD_DONGLE=ON build
+              cd /project/build-dynamight-esp32
+              esptool.py --chip esp32 merge_bin -o /project/output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin @flash_args
+            '
+          test -s output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
+
+      - name: Upload matching ESP32 artifact
+        if: matrix.board == 'DYNAMIGHT_DVD_DONGLE'
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-DYNAMIGHT_DVD_DONGLE
+          path: output/*DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
+          if-no-files-found: error
+
       - name: Upload UF2 artifact
         uses: actions/upload-artifact@v4
         with:
@@ -193,7 +221,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-files
-          find artifacts -type f -name '*.uf2' -exec cp -v {} release-files/ \;
+          find artifacts -type f \( -name '*.uf2' -o -name '*.combined.bin' \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
 
           FW_VERSION=$(sed -n 's/^set(FW_VERSION "\(.*\)")/\1/p' Firmware/FWDefines.cmake | head -1)
@@ -241,7 +269,9 @@ jobs:
           draft: false
           prerelease: ${{ steps.meta.outputs.prerelease }}
           make_latest: ${{ steps.meta.outputs.make_latest }}
-          files: release-files/*.uf2
+          files: |
+            release-files/*.uf2
+            release-files/*.combined.bin
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

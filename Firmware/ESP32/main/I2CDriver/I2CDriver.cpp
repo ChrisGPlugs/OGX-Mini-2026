@@ -70,3 +70,22 @@ void I2CDriver::read_packet(uint8_t address, std::function<void(const PacketOut&
         }
     });
 }
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+#include "Board/ExtRgb.h"
+void I2CDriver::exchange_rgb(uint8_t address, bool connected) {
+    // One queue entry so unrelated I2C writes cannot split the exchange.
+    task_queue_.push([this, address, connected]() {
+        PacketIn request;
+        request.packet_id = PacketID::RGB_STATUS;
+        request.dpad = connected ? 1 : 0;
+        PacketOut response;
+        if (i2c_write_blocking(address, reinterpret_cast<const uint8_t*>(&request), sizeof(request)) == ESP_OK &&
+            i2c_read_blocking(address, reinterpret_cast<uint8_t*>(&response), sizeof(response)) == ESP_OK &&
+            response.packet_len == sizeof(response) && response.packet_id == PacketID::GET_PAD) {
+            ext_rgb::set(response.reserved[0], response.reserved[1], response.reserved[2]);
+        } else {
+            ext_rgb::set(0, 0, 0);
+        }
+    });
+}
+#endif

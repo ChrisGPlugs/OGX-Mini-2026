@@ -1,4 +1,5 @@
 #include <pico/stdlib.h>
+#include <atomic>
 #include <pico/mutex.h>
 #include <pico/multicore.h>
 #include <pico/platform.h>
@@ -56,6 +57,45 @@ void tusb_time_delay_ms_api(uint32_t ms) {
 namespace board_api {
 
 mutex_t gpio_mutex_;
+
+#if defined(CONFIG_EN_RGB)
+static std::atomic<uint8_t> rgb_colour{rgb_status::default_index};
+static std::atomic<bool> rgb_wired_connected{false};
+static rgb_status::Animation rgb_animation;
+static bool rgb_managed = false; // guarded by gpio_mutex_
+static rgb_status::Colour rgb_last{128, 0, 0}; // same as driver initialization
+static void write_rgb(rgb_status::Colour c) {
+    if (!(c == rgb_last) && board_api_rgb::set_led) {
+        board_api_rgb::set_led(c.r, c.g, c.b);
+        rgb_last = c;
+    }
+}
+void set_rgb_colour(uint8_t index) {
+    rgb_colour.store(index < rgb_status::palette.size() ? index : rgb_status::default_index);
+}
+uint8_t get_rgb_colour() { return rgb_colour.load(); }
+
+void update_rgb_status(rgb_status::Mode mode) {
+    mutex_enter_blocking(&gpio_mutex_);
+    rgb_managed = true;
+    write_rgb(rgb_animation.update(mode, ms_since_boot(), get_rgb_colour()));
+    mutex_exit(&gpio_mutex_);
+}
+
+void poll_wired_rgb() {
+    static bool waiting = false;
+    static uint32_t waiting_since = 0;
+    const uint32_t now = ms_since_boot();
+    if (rgb_wired_connected.load()) {
+        waiting = false;
+        update_rgb_status(rgb_status::Mode::Connected);
+    } else {
+        if (!waiting) { waiting = true; waiting_since = now; }
+        update_rgb_status(now - waiting_since >= rgb_status::idle_ms
+            ? rgb_status::Mode::Heartbeat : rgb_status::Mode::Searching);
+    }
+}
+#endif
 
 bool usb::host_connected() {
     if (board_api_usbh::host_connected) {
@@ -117,9 +157,19 @@ void set_led(bool state) {
     if (board_api_bt::set_led) {
         board_api_bt::set_led(state);
     }
-    if (board_api_rgb::set_led) {
-        board_api_rgb::set_led(state ? 0x00 : 0xFF, 0x00, state ? 0xFF : 0x00);
+#if defined(CONFIG_EN_RGB)
+#if defined(CONFIG_EN_BLUETOOTH)
+    // The Bluepad32 timer owns animated RGB. Wii's legacy LED callbacks use this
+    // fallback until a status animation is started.
+    if (!rgb_managed) {
+        const auto c = rgb_status::selected(get_rgb_colour());
+        write_rgb(c == rgb_status::off ? c :
+            rgb_status::scale(state ? c : rgb_status::red, state ? 25 : 50));
     }
+#else
+    rgb_wired_connected.store(state);
+#endif
+#endif
 
     mutex_exit(&gpio_mutex_);
 }

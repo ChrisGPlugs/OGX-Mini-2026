@@ -26,6 +26,10 @@ static std::atomic<bool> s_bt_any_connected_cached{false};
 #include "Bluepad32/Bluepad32.h"
 #include "Bluepad32/ClassicPairingDebug.h"
 #include "Board/board_api.h"
+#if defined(CONFIG_EN_RGB)
+#include "UserSettings/UserSettings.h"
+#include <pico/multicore.h>
+#endif
 #include "Board/ogxm_log.h"
 #include "Bluepad32/JoyConSettings.h"
 #include "Bluepad32/RumbleTiming.h"
@@ -525,9 +529,10 @@ static void send_feedback_cb(btstack_timer_source *ts)
 
 static void check_led_cb(btstack_timer_source *ts)
 {
+#if !defined(CONFIG_EN_RGB)
     static bool led_state = false;
-
     led_state = !led_state;
+#endif
 
 #if defined(CONFIG_TARGET_PICO_W) && defined(CONFIG_EN_USB_HOST)
     const bool wired_host_pad = board_api::usb::host_any_pad_mounted();
@@ -541,13 +546,39 @@ static void check_led_cb(btstack_timer_source *ts)
      * transfer. */
     static int s_led_shown = -1;
     const bool searching = !wired_host_pad && uni_bt_enable_new_connections_is_enabled();
+#if defined(CONFIG_EN_RGB)
+    const bool reduced = searching && scan_reduced();
+    const auto mode = !searching ? rgb_status::Mode::Connected :
+        (reduced ? rgb_status::Mode::Heartbeat : rgb_status::Mode::Searching);
+    board_api::update_rgb_status(mode);
+    // GPIO output modes can run BTstack on Core0 instead of its task loop.
+    if (get_core_num() == 0 && bt_devices_[0].gamepad) {
+        UserSettings::get_instance().check_rgb_colour_combo(*bt_devices_[0].gamepad);
+    }
+    // Keep the onboard LED's existing 250/1000 ms blink rates.
+    const uint32_t now = board_api::ms_since_boot();
+    static uint32_t last_toggle = now;
+    static bool last_search = false, last_reduced = false;
+    static bool led_state = true;
+    if (searching != last_search || reduced != last_reduced ||
+        now - last_toggle >= (reduced ? LED_SLOW_BLINK_MS : LED_FAST_BLINK_MS)) {
+        led_state = !led_state;
+        last_toggle = now;
+        last_search = searching;
+        last_reduced = reduced;
+    }
+#endif
     const int led = (searching ? led_state : true) ? 1 : 0;
     if (led != s_led_shown) {
         board_api::set_led(led != 0);
         s_led_shown = led;
     }
 
+#if defined(CONFIG_EN_RGB)
+    btstack_run_loop_set_timer(ts, rgb_status::poll_ms);
+#else
     btstack_run_loop_set_timer(ts, searching && scan_reduced() ? LED_SLOW_BLINK_MS : LED_FAST_BLINK_MS);
+#endif
     btstack_run_loop_add_timer(ts);
 }
 

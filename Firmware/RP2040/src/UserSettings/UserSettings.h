@@ -35,6 +35,11 @@ public:
     }
 
     void initialize_flash();
+#if defined(CONFIG_EN_RGB)
+    void load_rgb_colour();
+    void check_rgb_colour_combo(Gamepad& gamepad);
+    void start_rgb_service(Gamepad& gamepad);
+#endif
 
     bool is_valid_driver(DeviceDriverType driver);
     bool verify_datetime();

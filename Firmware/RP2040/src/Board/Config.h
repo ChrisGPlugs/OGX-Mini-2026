@@ -39,6 +39,7 @@
     #define OGXM_BOARD          PI_PICO
     #define PIO_USB_DP_PIN      0 // DM = 1
     #define LED_INDICATOR_PIN   25
+    #define RGB_PXL_PIN         16
 
 #elif defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
     #define OGXM_BOARD          PI_PICOW

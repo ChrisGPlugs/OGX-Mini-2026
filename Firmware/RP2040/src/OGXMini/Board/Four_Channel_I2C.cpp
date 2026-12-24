@@ -426,6 +426,9 @@ void four_ch_i2c::initialize() {
     diag::set_latency_gamepad(&_gamepads[0]);  // input-to-use latency in the diagnostics
     UserSettings& user_settings = UserSettings::get_instance();
     user_settings.initialize_flash();
+#if defined(CONFIG_EN_RGB)
+    user_settings.load_rgb_colour();
+#endif
 
     board_api::init_board();
 
@@ -437,6 +440,10 @@ void four_ch_i2c::initialize() {
 }
 
 void four_ch_i2c::run() {
+#if defined(CONFIG_EN_RGB)
+    UserSettings::get_instance().start_rgb_service(_gamepads[0]);
+#endif
+
     I2C::initialize();
     
     multicore_reset_core1();
@@ -445,7 +452,11 @@ void four_ch_i2c::run() {
     //Wait for something to call tud_init
     while (!tud_inited()) {
         TaskQueue::Core0::process_tasks();
+#if defined(CONFIG_EN_RGB)
+        sleep_ms(25); // service 100 ms heartbeat during startup wait
+#else
         sleep_ms(100);
+#endif
     }
 
     uint32_t tid_gp_check = TaskQueue::Core0::get_new_task_id();

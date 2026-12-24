@@ -3,6 +3,9 @@
 
 #include <cstdint>
 #include <string>
+#if defined(CONFIG_EN_RGB)
+#include "Board/RgbStatus.h"
+#endif
 
 namespace board_api {
     void init_board();
@@ -10,6 +13,12 @@ namespace board_api {
     void reboot();
     void set_led(bool state);
     uint32_t ms_since_boot();
+#if defined(CONFIG_EN_RGB)
+    void set_rgb_colour(uint8_t index);
+    uint8_t get_rgb_colour();
+    void update_rgb_status(rgb_status::Mode mode);
+    void poll_wired_rgb();
+#endif
 
     namespace usb {
         bool host_connected();

@@ -11,6 +11,7 @@
 #include "UserSettings/UserSettings.h"
 #include "Diagnostics/Diagnostics.h"
 #include "Diagnostics/DiagnosticsBoard.h"
+#include "TaskQueue/TaskQueue.h"
 
 /* Flash key of the adapter options (UserSettings/DongleSettings). */
 static const std::string DONGLE_SETTINGS_KEY = "dongle_cfg";
@@ -669,3 +670,41 @@ void UserSettings::load_diag_session()
         diag::set_stored_crash(stored, sizeof(stored));
     }
 }
+
+#if defined(CONFIG_EN_RGB)
+// Independent key: existing profiles and the WebApp wire format are unchanged.
+static const std::string RGB_COLOUR_KEY = "rgb_colour";
+
+void UserSettings::load_rgb_colour() {
+    uint8_t index = rgb_status::default_index;
+    nvs_tool_.read(RGB_COLOUR_KEY, &index, sizeof(index));
+    board_api::set_rgb_colour(index);
+}
+
+void UserSettings::check_rgb_colour_combo(Gamepad& gamepad) {
+    static rgb_status::Hold hold;
+    const auto pad = gamepad.get_pad_in();
+    constexpr uint16_t mask = Gamepad::BUTTON_BACK | Gamepad::BUTTON_LB | Gamepad::BUTTON_RB;
+    const bool held = pad.buttons == mask && pad.dpad == 0;
+    if (!hold.update(held, board_api::ms_since_boot())) return;
+
+    const uint8_t index = static_cast<uint8_t>((board_api::get_rgb_colour() + 1) % rgb_status::palette.size());
+    board_api::set_rgb_colour(index);
+    // Only Core0 may write; never use NVSTool's unregistered-core fallback for
+    // a live controller setting. Keep the new RAM colour if the save fails.
+    if (get_core_num() != 0 || !multicore_lockout_victim_is_initialized(1) ||
+        !nvs_tool_.write(RGB_COLOUR_KEY, &index, sizeof(index))) {
+        OGXM_LOG("RGB colour changed; could not persist safely\n");
+    }
+}
+
+void UserSettings::start_rgb_service(Gamepad& gamepad) {
+    const auto id = TaskQueue::Core0::get_new_task_id();
+    TaskQueue::Core0::queue_delayed_task(id, rgb_status::poll_ms, true, [this, &gamepad] {
+        check_rgb_colour_combo(gamepad);
+#if !defined(CONFIG_EN_BLUETOOTH)
+        board_api::poll_wired_rgb();
+#endif
+    });
+}
+#endif

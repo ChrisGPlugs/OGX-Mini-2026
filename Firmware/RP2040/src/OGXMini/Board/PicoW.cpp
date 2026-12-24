@@ -465,6 +465,9 @@ void pico_w::initialize() {
 
     UserSettings& user_settings = UserSettings::get_instance();
     user_settings.initialize_flash();
+#if defined(CONFIG_EN_RGB)
+    user_settings.load_rgb_colour();
+#endif
 #if defined(CONFIG_OGXM_DEBUG)
     OGXM_LOG("PicoW init: flash inited, driver=" + OGXM_TO_STRING(user_settings.get_current_driver()) + "\n");
 #else
@@ -573,6 +576,9 @@ void pico_w::run() {
         }
     }
 
+#if defined(CONFIG_EN_RGB)
+    UserSettings::get_instance().start_rgb_service(_gamepads[0]);
+#endif
     uint32_t tid_gp_check = TaskQueue::Core0::get_new_task_id();
     set_gp_check_timer(tid_gp_check);
     OGXM_LOG("PicoW run: gp check timer set, entering main loop\n");

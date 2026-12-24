@@ -211,6 +211,9 @@ void standard::initialize() {
 
     UserSettings& user_settings = UserSettings::get_instance();
     user_settings.initialize_flash();
+#if defined(CONFIG_EN_RGB)
+    user_settings.load_rgb_colour();
+#endif
 
     for (uint8_t i = 0; i < MAX_GAMEPADS; ++i) {
         _gamepads[i].set_profile(user_settings.get_profile_by_index(i), user_settings.get_current_driver());
@@ -220,6 +223,10 @@ void standard::initialize() {
 }
 
 void standard::run() {
+#if defined(CONFIG_EN_RGB)
+    UserSettings::get_instance().start_rgb_service(_gamepads[0]);
+#endif
+
     DeviceDriverType current_driver = UserSettings::get_instance().get_current_driver();
     const bool gpio_device_mode = (current_driver == DeviceDriverType::PS1PS2 || current_driver == DeviceDriverType::GAMECUBE || current_driver == DeviceDriverType::DREAMCAST);
 
@@ -229,7 +236,11 @@ void standard::run() {
 
         while (!board_api::usb::host_connected()) {
             TaskQueue::Core0::process_tasks();
+#if defined(CONFIG_EN_RGB)
+            sleep_ms(25); // service 100 ms heartbeat during startup wait
+#else
             sleep_ms(100);
+#endif
         }
 
         configure_pio_usb_host();
@@ -277,7 +288,11 @@ void standard::run() {
         if (current_driver != DeviceDriverType::WEBAPP) {
             while (!tud_inited()) {
                 TaskQueue::Core0::process_tasks();
+#if defined(CONFIG_EN_RGB)
+                sleep_ms(25); // service 100 ms heartbeat during startup wait
+#else
                 sleep_ms(100);
+#endif
             }
         } else {
             host_mounted(true);

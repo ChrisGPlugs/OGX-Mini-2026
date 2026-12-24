@@ -672,13 +672,28 @@ void UserSettings::load_diag_session()
 }
 
 #if defined(CONFIG_EN_RGB)
-// Independent key: existing profiles and the WebApp wire format are unchanged.
+// Independent key: preserve the previous palette setting when upgrading.
 static const std::string RGB_COLOUR_KEY = "rgb_colour";
+static const std::string RGB_SETTINGS_KEY = "rgb_settings";
 
 void UserSettings::load_rgb_colour() {
-    uint8_t index = rgb_status::default_index;
-    nvs_tool_.read(RGB_COLOUR_KEY, &index, sizeof(index));
-    board_api::set_rgb_colour(index);
+    rgb_status::Settings settings;
+    if (!nvs_tool_.read(RGB_SETTINGS_KEY, &settings, sizeof(settings)) || !rgb_status::valid(settings)) {
+        uint8_t index = rgb_status::default_index;
+        nvs_tool_.read(RGB_COLOUR_KEY, &index, sizeof(index));
+        settings = rgb_status::from_palette(index);
+    }
+    board_api::set_rgb_settings(settings);
+}
+
+bool UserSettings::store_rgb_settings(const rgb_status::Settings& settings) {
+    if (!rgb_status::valid(settings)) return false;
+    if (settings == board_api::get_rgb_settings()) return true;
+    // Do not acknowledge a live flash write unless both cores can be parked safely.
+    if (get_core_num() != 0 || !multicore_lockout_victim_is_initialized(1) ||
+        !nvs_tool_.write(RGB_SETTINGS_KEY, &settings, sizeof(settings))) return false;
+    board_api::set_rgb_settings(settings);
+    return true;
 }
 
 void UserSettings::check_rgb_colour_combo(Gamepad& gamepad) {
@@ -688,13 +703,9 @@ void UserSettings::check_rgb_colour_combo(Gamepad& gamepad) {
     const bool held = pad.buttons == mask && pad.dpad == 0;
     if (!hold.update(held, board_api::ms_since_boot())) return;
 
-    const uint8_t index = static_cast<uint8_t>((board_api::get_rgb_colour() + 1) % rgb_status::palette.size());
-    board_api::set_rgb_colour(index);
-    // Only Core0 may write; never use NVSTool's unregistered-core fallback for
-    // a live controller setting. Keep the new RAM colour if the save fails.
-    if (get_core_num() != 0 || !multicore_lockout_victim_is_initialized(1) ||
-        !nvs_tool_.write(RGB_COLOUR_KEY, &index, sizeof(index))) {
-        OGXM_LOG("RGB colour changed; could not persist safely\n");
+    const auto settings = rgb_status::cycle(board_api::get_rgb_settings());
+    if (!store_rgb_settings(settings)) {
+        OGXM_LOG("RGB colour not changed: could not persist safely\n");
     }
 }
 

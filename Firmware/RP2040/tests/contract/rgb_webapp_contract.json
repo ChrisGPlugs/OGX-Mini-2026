@@ -1,0 +1,1 @@
+{"version":1,"frameBytes":64,"headerBytes":9,"commands":{"getInfo":144,"getSettings":145,"setSettings":146,"preview":147,"error":255},"capabilities":{"rgb":1,"preview":2},"settingsBytes":10,"defaults":[1,0,0,255,1,25,50,1,5,3],"fields":["version","r","g","b","enabled","connectedPercent","searchPercent","heartbeatEnabled","heartbeatPercent","heartbeatSeconds"],"previewBytes":4}

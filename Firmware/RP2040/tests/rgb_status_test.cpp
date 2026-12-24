@@ -1,4 +1,5 @@
 #include "Board/RgbStatus.h"
+#include "USBDevice/DeviceDriver/WebApp/RgbProtocol.h"
 #include <cassert>
 #include <limits>
 
@@ -24,6 +25,23 @@ int main() {
     assert(animation.update(Mode::Heartbeat, 10100, 0) == off);
     assert((animation.update(Mode::Connected, 10101, 0) == Colour{0, 0, 64}));
     assert((animation.update(Mode::Connected, 10102, 1) == Colour{0, 64, 0}));
+    Settings custom;
+    custom.colour = {111, 22, 200};
+    custom.connected_percent = 10;
+    assert((render(Mode::Connected, 0, custom) == Colour{11, 2, 20}));
+    custom.heartbeat_enabled = 0;
+    assert(render(Mode::Heartbeat, 0, custom) == off);
+    assert(cycle(custom).colour == blue);
+    assert(cycle(from_palette(6)).enabled == 0);
+    assert(cycle(from_palette(7)).colour == blue);
+    Settings decoded;
+    constexpr uint8_t wire[] = {1,111,22,200,1,10,50,0,5,3};
+    assert(rgb_protocol::decode(wire, sizeof(wire), decoded) && decoded == custom);
+    assert(!rgb_protocol::decode(wire, 9, decoded));
+    const uint8_t invalid[] = {1,111,22,200,1,101,50,0,5,3};
+    assert(!rgb_protocol::decode(invalid, sizeof(invalid), decoded) && decoded == custom);
+    const uint8_t preview[] = {1,111,22,200};
+    assert(rgb_protocol::valid_preview(preview, sizeof(preview)));
     Hold hold;
     assert(!hold.update(true, 100));
     assert(!hold.update(true, 3099));

@@ -3,6 +3,7 @@
 #include "pico/time.h"
 
 #include "Board/ogxm_log.h"
+#include "Board/board_api.h"
 #include "Diagnostics/Diagnostics.h"
 #include "Descriptors/CDCDev.h"
 #include "Gamepad/I2CWirePad.h"
@@ -232,6 +233,38 @@ bool WebAppDevice::write_dongle_settings()
     return write_packet(packet_in);
 }
 
+// Capability discovery: version, flags, board name NUL, firmware version NUL.
+bool WebAppDevice::write_rgb_info()
+{
+    Packet packet;
+    packet.header.packet_id = PacketID::GET_RGB_INFO;
+    packet.header.chunks_total = 1;
+    packet.data[0] = rgb_protocol::version;
+#if defined(CONFIG_EN_RGB)
+    packet.data[1] = rgb_protocol::status_rgb | rgb_protocol::usb_preview;
+#endif
+    constexpr char identity[] = OGXM_BOARD_NAME "\0" FIRMWARE_VERSION;
+    static_assert(sizeof(identity) <= 53);
+    std::memcpy(packet.data.data() + 2, identity, sizeof(identity));
+    packet.header.chunk_len = 2 + sizeof(identity);
+    return write_packet(packet);
+}
+
+bool WebAppDevice::write_rgb_settings()
+{
+#if defined(CONFIG_EN_RGB)
+    Packet packet;
+    const auto settings = board_api::get_rgb_settings();
+    packet.header.packet_id = PacketID::GET_RGB_SETTINGS;
+    packet.header.chunks_total = 1;
+    packet.header.chunk_len = sizeof(settings);
+    std::memcpy(packet.data.data(), &settings, sizeof(settings));
+    return write_packet(packet);
+#else
+    return false;
+#endif
+}
+
 /* Diagnostics report as JSON text, split over packets (up to 255 chunks). */
 bool WebAppDevice::write_diagnostics()
 {
@@ -369,6 +402,41 @@ void WebAppDevice::process(const uint8_t idx, Gamepad& gamepad)
                 break;
             }
 
+            case PacketID::GET_RGB_INFO:
+                if (!write_rgb_info()) write_error();
+                break;
+            case PacketID::GET_RGB_SETTINGS:
+                if (!write_rgb_settings()) write_error();
+                break;
+            case PacketID::SET_RGB_SETTINGS:
+            {
+#if defined(CONFIG_EN_RGB)
+                rgb_status::Settings settings;
+                if (packet_out.header.packet_len == 64 &&
+                    rgb_protocol::decode(packet_out.data.data(), packet_out.header.chunk_len, settings) &&
+                    user_settings_.store_rgb_settings(settings) && write_rgb_settings()) break;
+#endif
+                write_error();
+                break;
+            }
+            case PacketID::RGB_PREVIEW:
+            {
+#if defined(CONFIG_EN_RGB)
+                const auto* data = packet_out.data.data();
+                if (packet_out.header.packet_len == 64 &&
+                    rgb_protocol::valid_preview(data, packet_out.header.chunk_len)) {
+                    board_api::preview_rgb(data[0] != 0, {data[1], data[2], data[3]});
+                    Packet ack;
+                    ack.header.packet_id = PacketID::RGB_PREVIEW;
+                    ack.header.chunks_total = 1;
+                    if (!write_packet(ack)) write_error();
+                    break;
+                }
+#endif
+                write_error();
+                break;
+            }
+
             case PacketID::GET_DIAGNOSTICS:
                 if (!write_diagnostics())
                 {
@@ -468,6 +536,9 @@ bool WebAppDevice::write_touch(uint8_t index, const Gamepad::PadIn& pad_in)
 void WebAppDevice::line_state_cb(uint8_t itf, bool dtr, bool rts)
 {
     (void)rts;
+#if defined(CONFIG_EN_RGB)
+    if (!dtr) board_api::preview_rgb(false);
+#endif
     if (dtr)
     {
         tud_cdc_n_write_clear(itf);

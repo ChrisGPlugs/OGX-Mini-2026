@@ -14,8 +14,9 @@ namespace board_api {
     void set_led(bool state);
     uint32_t ms_since_boot();
 #if defined(CONFIG_EN_RGB)
-    void set_rgb_colour(uint8_t index);
-    uint8_t get_rgb_colour();
+    void set_rgb_settings(rgb_status::Settings settings);
+    rgb_status::Settings get_rgb_settings();
+    void preview_rgb(bool active, rgb_status::Colour colour = {});
     void update_rgb_status(rgb_status::Mode mode);
     void poll_wired_rgb();
 #endif

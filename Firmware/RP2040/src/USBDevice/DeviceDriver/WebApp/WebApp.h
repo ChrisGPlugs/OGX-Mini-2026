@@ -6,6 +6,7 @@
 #include "USBDevice/DeviceDriver/DeviceDriver.h"
 #include "UserSettings/UserSettings.h"
 #include "UserSettings/UserProfile.h"
+#include "USBDevice/DeviceDriver/WebApp/RgbProtocol.h"
 
 class WebAppDevice : public DeviceDriver 
 {
@@ -44,6 +45,10 @@ private:
         /* DS4 / DualSense touchpad, sent after SET_GP_IN while the pad reports it. Data: the two
          * touch points as the pads send them (4 bytes each), then the touchpad click. */
         GP_TOUCH = 0x82,
+        GET_RGB_INFO = rgb_protocol::GET_INFO,
+        GET_RGB_SETTINGS = rgb_protocol::GET_SETTINGS,
+        SET_RGB_SETTINGS = rgb_protocol::SET_SETTINGS,
+        RGB_PREVIEW = rgb_protocol::PREVIEW,
         RESP_ERROR = 0xFF
     };
     
@@ -97,6 +102,8 @@ private:
     bool write_gamepad(uint8_t index, const Gamepad::PadIn& pad_in);
     void write_error();
     bool write_dongle_settings();
+    bool write_rgb_info();
+    bool write_rgb_settings();
     bool write_diagnostics();
 };
 

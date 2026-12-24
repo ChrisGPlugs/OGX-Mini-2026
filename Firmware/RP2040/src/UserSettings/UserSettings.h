@@ -5,6 +5,9 @@
 #include <string>
 
 #include "Board/Config.h"
+#if defined(CONFIG_EN_RGB)
+#include "Board/RgbStatus.h"
+#endif
 #include "USBDevice/DeviceDriver/DeviceDriverTypes.h"
 #include "UserSettings/UserProfile.h"
 #include "UserSettings/NVSTool.h"
@@ -37,6 +40,7 @@ public:
     void initialize_flash();
 #if defined(CONFIG_EN_RGB)
     void load_rgb_colour();
+    bool store_rgb_settings(const rgb_status::Settings& settings);
     void check_rgb_colour_combo(Gamepad& gamepad);
     void start_rgb_service(Gamepad& gamepad);
 #endif

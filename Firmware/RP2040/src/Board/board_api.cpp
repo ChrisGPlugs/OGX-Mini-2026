@@ -59,7 +59,10 @@ namespace board_api {
 mutex_t gpio_mutex_;
 
 #if defined(CONFIG_EN_RGB)
-static std::atomic<uint8_t> rgb_colour{rgb_status::default_index};
+static rgb_status::Settings rgb_settings; // guarded by gpio_mutex_
+static rgb_status::Colour rgb_preview{};
+static uint32_t rgb_preview_since = 0;
+static bool rgb_preview_active = false;
 static std::atomic<bool> rgb_wired_connected{false};
 static rgb_status::Animation rgb_animation;
 static bool rgb_managed = false; // guarded by gpio_mutex_
@@ -70,15 +73,34 @@ static void write_rgb(rgb_status::Colour c) {
         rgb_last = c;
     }
 }
-void set_rgb_colour(uint8_t index) {
-    rgb_colour.store(index < rgb_status::palette.size() ? index : rgb_status::default_index);
+void set_rgb_settings(rgb_status::Settings settings) {
+    if (!rgb_status::valid(settings)) return;
+    mutex_enter_blocking(&gpio_mutex_);
+    rgb_settings = settings;
+    rgb_preview_active = false;
+    mutex_exit(&gpio_mutex_);
 }
-uint8_t get_rgb_colour() { return rgb_colour.load(); }
+rgb_status::Settings get_rgb_settings() {
+    mutex_enter_blocking(&gpio_mutex_);
+    const auto settings = rgb_settings;
+    mutex_exit(&gpio_mutex_);
+    return settings;
+}
+void preview_rgb(bool active, rgb_status::Colour colour) {
+    mutex_enter_blocking(&gpio_mutex_);
+    rgb_preview_active = active;
+    rgb_preview = colour;
+    rgb_preview_since = ms_since_boot();
+    mutex_exit(&gpio_mutex_);
+}
 
 void update_rgb_status(rgb_status::Mode mode) {
     mutex_enter_blocking(&gpio_mutex_);
     rgb_managed = true;
-    write_rgb(rgb_animation.update(mode, ms_since_boot(), get_rgb_colour()));
+    const uint32_t now = ms_since_boot();
+    const auto normal = rgb_animation.update(mode, now, rgb_settings);
+    if (rgb_preview_active && now - rgb_preview_since >= 2000) rgb_preview_active = false;
+    write_rgb(rgb_preview_active ? rgb_status::scale(rgb_preview, rgb_settings.connected_percent) : normal);
     mutex_exit(&gpio_mutex_);
 }
 
@@ -162,9 +184,7 @@ void set_led(bool state) {
     // The Bluepad32 timer owns animated RGB. Wii's legacy LED callbacks use this
     // fallback until a status animation is started.
     if (!rgb_managed) {
-        const auto c = rgb_status::selected(get_rgb_colour());
-        write_rgb(c == rgb_status::off ? c :
-            rgb_status::scale(state ? c : rgb_status::red, state ? 25 : 50));
+        write_rgb(rgb_status::render(state ? rgb_status::Mode::Connected : rgb_status::Mode::Searching, 0, rgb_settings));
     }
 #else
     rgb_wired_connected.store(state);

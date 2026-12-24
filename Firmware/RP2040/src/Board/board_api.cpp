@@ -73,7 +73,11 @@ void usb::disconnect_all() {
     OGXM_LOG("Disconnecting USB and resetting Core1\n");
 
     TaskQueue::suspend_delayed_tasks();
-#if defined(CONFIG_EN_USB_HOST)
+#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
+    // Diagnostic: restore the v1.0.0.10a reset on the wireless Pico boards.
+    // The v1.0.0.11a weak USB-host stop stub can skip the Core1 reset.
+    multicore_reset_core1();
+#elif defined(CONFIG_EN_USB_HOST)
     if (board_api_usbh::stop_pio_usb_host) {
         board_api_usbh::stop_pio_usb_host();
     } else {

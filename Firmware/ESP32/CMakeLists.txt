@@ -1,24 +1,29 @@
-cmake_minimum_required(VERSION 3.5)
+cmake_minimum_required(VERSION 3.16)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_CXX_STANDARD 20)
 
 set(EXTERNAL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../external)
 set(EXTERNAL_CMAKE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../cmake)
-set(BTSTACK_ROOT ${CMAKE_CURRENT_SOURCE_DIR}/components/btstack)
+
 
 include(${CMAKE_CURRENT_SOURCE_DIR}/../FWDefines.cmake)
 include(${EXTERNAL_CMAKE_DIR}/init_submodules.cmake)
 include(${EXTERNAL_CMAKE_DIR}/patch_libs.cmake)
 include(${EXTERNAL_CMAKE_DIR}/generate_gatt_header.cmake)
-include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/integrate_btstack.cmake)
 
 init_git_submodules(${EXTERNAL_DIR}
     ${EXTERNAL_DIR}/bluepad32
     ${EXTERNAL_DIR}/libfixmath
 )
 apply_lib_patches(${EXTERNAL_DIR})
-integrate_btstack(${EXTERNAL_DIR})
+# BTstack >= 1.7 supports building directly from its pinned source tree.
+# Do not copy its ESP32 port: the port now expects the complete source tree.
+get_filename_component(BTSTACK_ROOT "${EXTERNAL_DIR}/bluepad32/external/btstack" ABSOLUTE)
+set(ENV{BTSTACK_ROOT} "${BTSTACK_ROOT}")
+if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/components/btstack")
+    message(FATAL_ERROR "Remove the old generated Firmware/ESP32/components/btstack directory before building.")
+endif()
 generate_gatt_header(
     ${BTSTACK_ROOT} 
     ${CMAKE_CURRENT_SOURCE_DIR}/../RP2040/src/BLEServer/att_delayed_response.gatt
@@ -37,6 +42,9 @@ set(EXTRA_COMPONENT_DIRS
 )
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
+# Register BTstack's build properties and component directories before ESP-IDF
+# executes its restricted component dependency discovery pass.
+include("${BTSTACK_ROOT}/port/esp32/components/btstack/cmake/BTstack_project.cmake")
 project("${FW_NAME}-${FW_VERSION}-ESP32")
 
 idf_build_set_property(COMPILE_OPTIONS 

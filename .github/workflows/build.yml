@@ -5,7 +5,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-PicoW]
+    branches: [ChrisGPlugs-NeoPixel-PicoW, ChrisGPlugs-NeoPixel-Settings-v1]
   pull_request:
     branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:
@@ -62,6 +62,12 @@ jobs:
 
       - name: Check firmware rules
         run: python3 .github/scripts/check_firmware_rules.py
+
+      - name: Test versioned settings format and flash recovery
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/settings_format_test.cpp -o /tmp/settings_format_test
+          /tmp/settings_format_test
+          bash Firmware/RP2040/tests/settings_flash_mock.sh
 
       - name: Test RGB settings and protocol
         run: |

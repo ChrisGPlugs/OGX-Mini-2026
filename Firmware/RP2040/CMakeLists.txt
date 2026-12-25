@@ -509,7 +509,45 @@ add_compile_definitions(OGXM_BOARD_NAME="${OGXM_BOARD}")
 # panic() records the message for the diagnostics and reboots (Diagnostics/CrashHandler.cpp).
 add_compile_definitions(PICO_PANIC_FUNCTION=ogxm_panic)
 add_compile_definitions(PICO_FLASH_SIZE_BYTES=${FLASH_SIZE_MB}*1024*1024)
-add_compile_definitions(NVS_SECTORS=4)
+# Versioned settings reserve the last 48 KiB, with the SDK's Bluetooth
+# pairing banks remaining in the last 8 KiB at their historical location.
+math(EXPR OGXM_FLASH_BYTES "${FLASH_SIZE_MB} * 1024 * 1024")
+math(EXPR OGXM_BT_OFFSET "${OGXM_FLASH_BYTES} - 8192")
+add_compile_definitions(PICO_FLASH_BANK_STORAGE_OFFSET=${OGXM_BT_OFFSET})
+add_compile_definitions(PICO_FLASH_BANK_TOTAL_SIZE=8192)
+set(OGXM_SETTINGS_FORK_ID "bd55d06f-bcce-48a3-ada9-7fa374b268e4" CACHE STRING "Stable settings lineage UUID")
+if(NOT OGXM_SETTINGS_FORK_ID MATCHES "^[0-9a-fA-F-]+$")
+    message(FATAL_ERROR "Invalid settings lineage UUID")
+endif()
+# Canonical repository identity distinguishes forks even when they retain the UUID.
+set(OGXM_SETTINGS_REPOSITORY "$ENV{GITHUB_REPOSITORY}" CACHE STRING "Settings repository identity (owner/repo)")
+if(NOT OGXM_SETTINGS_REPOSITORY)
+    execute_process(COMMAND git config --get remote.origin.url
+        WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" OUTPUT_VARIABLE settings_origin
+        OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+    if(settings_origin MATCHES "github[.]com[:/]([^/]+/[^/]+)$")
+        set(OGXM_SETTINGS_REPOSITORY "${CMAKE_MATCH_1}")
+        string(REGEX REPLACE "[.]git$" "" OGXM_SETTINGS_REPOSITORY "${OGXM_SETTINGS_REPOSITORY}")
+    else()
+        set(OGXM_SETTINGS_REPOSITORY "unknown")
+    endif()
+endif()
+string(TOLOWER "${OGXM_SETTINGS_REPOSITORY}" settings_repo)
+string(SHA256 settings_repo_hash "${settings_repo}")
+string(SUBSTRING "${settings_repo_hash}" 0 32 settings_repo_id)
+execute_process(COMMAND git rev-parse HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}"
+    OUTPUT_VARIABLE settings_git OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE settings_git_rc)
+if(NOT settings_git_rc EQUAL 0)
+    set(settings_git "unknown")
+else()
+    execute_process(COMMAND git diff --quiet HEAD --ignore-submodules=all
+        WORKING_DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" RESULT_VARIABLE settings_dirty)
+    if(NOT settings_dirty EQUAL 0)
+        string(APPEND settings_git "-dirty")
+    endif()
+endif()
+add_compile_definitions(OGXM_SETTINGS_FORK_ID="${OGXM_SETTINGS_FORK_ID}"
+    OGXM_SETTINGS_REPO_ID="${settings_repo_id}" OGXM_SETTINGS_BUILD_ID="${settings_git}")
 
 # Check for DVD dongle firmware
 if(EXISTS ${SRC}/USBDevice/DeviceDriver/XboxOG/tud_xid/tud_xid_xremote_rom.h)
@@ -688,3 +726,9 @@ endif()
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})
 
 pico_add_extra_outputs(${FW_NAME})
+
+# Reject images that would overwrite the settings / legacy / Bluetooth region.
+add_custom_command(TARGET ${FW_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}" "-DELF=$<TARGET_FILE:${FW_NAME}>"
+        "-DFLASH_BYTES=${OGXM_FLASH_BYTES}" -P "${CMAKE_CURRENT_LIST_DIR}/cmake/check_settings_flash.cmake"
+    VERBATIM)

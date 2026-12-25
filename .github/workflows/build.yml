@@ -105,6 +105,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Identify build revision
+        id: revision
+        run: echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
+
       - name: Checkout submodules
         run: |
           .github/scripts/retry.sh 5 10m -- \
@@ -199,7 +203,8 @@ jobs:
             find "$BUILD_DIR" -maxdepth 2 -name '*.uf2' -print || true
             exit 1
           fi
-          cp -v "$UF2" "$OUT_DIR/"
+          UF2_NAME="$(basename "$UF2" .uf2)"
+          cp -v "$UF2" "$OUT_DIR/${UF2_NAME}-${GITHUB_SHA:0:7}.uf2"
 
       - name: Build matching ESP32 firmware (DynaMight)
         if: matrix.board == 'DYNAMIGHT_DVD_DONGLE'
@@ -213,20 +218,22 @@ jobs:
               esptool.py --chip esp32 merge_bin -o /project/output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin @flash_args
             '
           test -s output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
+          mv output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin \
+            "output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-${GITHUB_SHA:0:7}.combined.bin"
 
       - name: Upload matching ESP32 artifact
         if: matrix.board == 'DYNAMIGHT_DVD_DONGLE'
         uses: actions/upload-artifact@v4
         with:
-          name: esp32-DYNAMIGHT_DVD_DONGLE
-          path: output/*DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
+          name: esp32-DYNAMIGHT_DVD_DONGLE-${{ steps.revision.outputs.short_sha }}
+          path: output/*DYNAMIGHT_DVD_DONGLE-ESP32-${{ steps.revision.outputs.short_sha }}.combined.bin
           if-no-files-found: error
 
       - name: Upload UF2 artifact
         uses: actions/upload-artifact@v4
         with:
-          name: uf2-${{ matrix.board }}
-          path: output/*.uf2
+          name: uf2-${{ matrix.board }}-${{ steps.revision.outputs.short_sha }}
+          path: output/*-${{ steps.revision.outputs.short_sha }}.uf2
           if-no-files-found: error
 
   release:
@@ -255,11 +262,11 @@ jobs:
           find artifacts -type f \( -name '*.uf2' -o -name '*.combined.bin' \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
           test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 15
-          test -s release-files/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
+          SHORT_SHA="${GITHUB_SHA:0:7}"
+          test -s "release-files/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-${SHORT_SHA}.combined.bin"
 
           FW_VERSION=$(sed -n 's/^set(FW_VERSION "\(.*\)")/\1/p' Firmware/FWDefines.cmake | head -1)
           test -n "$FW_VERSION"
-          SHORT_SHA=$(echo "${{ github.sha }}" | cut -c1-7)
           BRANCH="${{ github.ref_name }}"
 
           TAG="${FW_VERSION}-neopixel-${SHORT_SHA}"

@@ -1138,6 +1138,40 @@ static void ogxm_play_connection_rumble(uni_hid_device_t* device)
         CONNECT_RUMBLE_STRONG);
 }
 
+#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
+// Temporary diagnostic for Xbox model 1708 over BLE (VID 045e, PID 0b20).
+// Run on the BTstack thread, after HID ready/initial feedback. Do not touch
+// other gamepads, Classic connections, pairing keys, or the stored settings.
+static btstack_timer_source_t s_xbox_param_timer;
+static int s_xbox_param_slot = -1;
+static uint16_t s_xbox_param_handle = 0xffff;
+
+static bool xbox_param_test_matches(const uni_hid_device_t* device) {
+    return device && device->vendor_id == 0x045e && device->product_id == 0x0b20 &&
+           gap_get_connection_type(device->conn.handle) == GAP_CONNECTION_LE;
+}
+
+static void xbox_param_test_cb(btstack_timer_source_t*) {
+    const int slot = s_xbox_param_slot;
+    if (slot < 0 || slot >= CONFIG_BLUEPAD32_MAX_DEVICES) return;
+    uni_hid_device_t* device = uni_hid_device_get_instance_for_idx(slot);
+    if (!xbox_param_test_matches(device) || device->conn.handle != s_xbox_param_handle ||
+        uni_bt_conn_get_state(&device->conn) != UNI_BT_CONN_STATE_DEVICE_READY) {
+        diag::event(to_ms_since_boot(get_absolute_time()), "Xbox LE test: connection changed; skipped");
+        return;
+    }
+    const uint32_t now = to_ms_since_boot(get_absolute_time());
+    const unsigned old_interval = gap_le_connection_interval(s_xbox_param_handle);
+    diag::event(now, "Xbox LE test: current interval %u.%02u ms",
+                old_interval * 125 / 100, old_interval * 125 % 100);
+    // Central-side HCI LE Connection Update; interval unit 1.25ms,
+    // supervision timeout unit 10ms. Match the working Pico W trace.
+    const int rc = gap_update_connection_parameters(s_xbox_param_handle, 6, 6, 0, 300);
+    diag::event(to_ms_since_boot(get_absolute_time()),
+                "Xbox LE test: request 7.50ms/0/3000ms rc=%d", rc);
+}
+#endif
+
 static uni_error_t device_ready_cb(uni_hid_device_t* device) {
     /* DS4/DS5 BT create a second "virtual mouse" device on the same ACL. OGX-Mini only uses
      * gamepad input; accepting the virtual slot destabilized the link (disconnect ~2 s). */
@@ -1282,6 +1316,19 @@ static uni_error_t device_ready_cb(uni_hid_device_t* device) {
     }
 
     ogxm_play_connection_rumble(device);
+
+#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
+    if (xbox_param_test_matches(device)) {
+        btstack_run_loop_remove_timer(&s_xbox_param_timer);
+        s_xbox_param_slot = idx;
+        s_xbox_param_handle = device->conn.handle;
+        s_xbox_param_timer.process = xbox_param_test_cb;
+        s_xbox_param_timer.context = nullptr;
+        btstack_run_loop_set_timer(&s_xbox_param_timer, 750);
+        btstack_run_loop_add_timer(&s_xbox_param_timer);
+        diag::event(to_ms_since_boot(get_absolute_time()), "Xbox LE test: scheduled after ready");
+    }
+#endif
 
     return UNI_ERROR_SUCCESS;
 }
@@ -1776,11 +1823,20 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
                         diag::le_parameters(h, iv, lat, to);
                         diag::event(now, "LE updated 0x%04x: interval %u.%02u ms, latency %u, timeout %u ms", h,
                                     iv * 125 / 100, iv * 125 % 100, lat, to * 10);
+                    } else {
+                        diag::event(now, "LE update failed handle 0x%04x status 0x%02x",
+                                    hci_subevent_le_connection_update_complete_get_connection_handle(packet),
+                                    hci_subevent_le_connection_update_complete_get_status(packet));
                     }
                     break;
                 default:
                     break;
             }
+            break;
+        case HCI_EVENT_COMMAND_STATUS:
+            if (hci_event_command_status_get_command_opcode(packet) == HCI_OPCODE_HCI_LE_CONNECTION_UPDATE)
+                diag::event(now, "HCI LE Connection Update command status 0x%02x",
+                            hci_event_command_status_get_status(packet));
             break;
         case HCI_EVENT_MODE_CHANGE:
             if (hci_event_mode_change_get_status(packet) == 0) {

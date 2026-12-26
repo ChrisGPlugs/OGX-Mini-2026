@@ -81,3 +81,203 @@ diff --git a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c b/src/comp
      if (status != ERROR_CODE_SUCCESS && status != ERROR_CODE_COMMAND_DISALLOWED) {
          logd("Xbox BLE keepalive write status=%#x\n", status);
      }
+diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/bt/uni_bt_le.c
+--- a/src/components/bluepad32/bt/uni_bt_le.c
++++ b/src/components/bluepad32/bt/uni_bt_le.c
+@@ -112,6 +112,26 @@
+ static uni_hid_device_t* s_hogp_pending_device;
+ static uint8_t s_hogp_ready_retries;
+ 
++/* Diagnostic only: trace security state without changing pairing policy. */
++__attribute__((weak)) void ogxm_le_security_diag(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
++    (void)handle; (void)stage; (void)status; (void)detail;
++}
++#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++__attribute__((weak)) void ogxm_early_le_diag(uint16_t handle, uint8_t stage, int status, uint16_t interval) {
++    (void)handle; (void)stage; (void)status; (void)interval;
++}
++static btstack_timer_source_t s_early_le_timer;
++static hci_con_handle_t s_early_le_handle = UNI_BT_CONN_HANDLE_INVALID;
++static uint8_t s_early_le_ticks;
++static bool s_early_le_confirmed;
++static void early_le_cancel(hci_con_handle_t handle) {
++    if (s_early_le_handle == handle) {
++        btstack_run_loop_remove_timer(&s_early_le_timer);
++        s_early_le_handle = UNI_BT_CONN_HANDLE_INVALID;
++    }
++}
++#endif
++
+ static void triton_start_valve_gatt(void* context) {
+     uni_hid_device_t* device = (uni_hid_device_t*)context;
+     if (!device)
+@@ -179,7 +199,9 @@
+                                     hci_con_handle_t con_handle,
+                                     bd_addr_type_t peer_type,
+                                     const bd_addr_t addr) {
+-    if (ogxm_device_is_switch2(device) || ogxm_device_is_xbox_ble(device)) {
++    const bool just_works = ogxm_device_is_switch2(device) || ogxm_device_is_xbox_ble(device);
++    ogxm_le_security_diag(con_handle, 0, just_works ? 0 : 1, gap_bonded(con_handle) ? 1 : 0);
++    if (just_works) {
+         bd_addr_t delete_addr;
+         memcpy(delete_addr, addr, sizeof(bd_addr_t));
+         gap_delete_bonding(peer_type, delete_addr);
+@@ -197,6 +219,9 @@
+     uint8_t status;
+     uni_hid_device_t* device;
+ 
++#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++    early_le_cancel(con_handle);
++#endif
+     if (s_dis_query_handle == con_handle)
+         s_dis_query_handle = UNI_BT_CONN_HANDLE_INVALID;
+     if (s_hogp_pending_device && s_hogp_pending_device->conn.handle == con_handle) {
+@@ -528,7 +553,7 @@
+     start_hogp_gatt_now(device);
+ }
+ 
+-static void start_hogp_gatt(void* context) {
++static void start_hogp_gatt_after_params(void* context) {
+     uni_hid_device_t* device = (uni_hid_device_t*)context;
+ 
+     if (!device)
+@@ -551,6 +576,59 @@
+     }
+ 
+     start_hogp_gatt_now(device);
++}
++
++#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++static void early_le_timer_cb(btstack_timer_source_t* ts) {
++    const hci_con_handle_t handle = s_early_le_handle;
++    if (handle == UNI_BT_CONN_HANDLE_INVALID)
++        return;
++    uni_hid_device_t* device = uni_hid_device_get_instance_for_connection_handle(handle);
++    if (!device || device->conn.handle != handle || gap_get_connection_type(handle) != GAP_CONNECTION_LE) {
++        s_early_le_handle = UNI_BT_CONN_HANDLE_INVALID;
++        return;
++    }
++    if (s_early_le_confirmed || ++s_early_le_ticks >= 20) {
++        ogxm_early_le_diag(handle, s_early_le_confirmed ? 1 : 2, 0, gap_le_connection_interval(handle));
++        s_early_le_handle = UNI_BT_CONN_HANDLE_INVALID;
++        start_hogp_gatt_after_params(device);
++        return;
++    }
++    btstack_run_loop_set_timer(ts, 100);
++    btstack_run_loop_add_timer(ts);
++}
++#endif
++
++static void start_hogp_gatt(void* context) {
++    uni_hid_device_t* device = (uni_hid_device_t*)context;
++#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++    /* DIS has supplied the exact VID/PID; request parameters before starting HOGP.
++     * Never block the BT run loop. Continue normal discovery after 2 s even if
++     * the update is not confirmed, and cancel on disconnection. */
++    if (device && device->vendor_id == 0x045e && device->product_id == 0x0b20 &&
++        device->conn.handle != UNI_BT_CONN_HANDLE_INVALID &&
++        gap_get_connection_type(device->conn.handle) == GAP_CONNECTION_LE) {
++        const hci_con_handle_t handle = device->conn.handle;
++        if (s_early_le_handle == handle)
++            return;
++        if (s_early_le_handle == UNI_BT_CONN_HANDLE_INVALID) {
++            s_early_le_handle = handle;
++            s_early_le_ticks = 0;
++            s_early_le_confirmed = false;
++            uni_hid_device_kick_connection_timeout(device);
++            const int rc = gap_request_connection_parameter_update(handle, 6, 6, 0, 300);
++            ogxm_early_le_diag(handle, 0, rc, gap_le_connection_interval(handle));
++            if (rc == ERROR_CODE_SUCCESS) {
++                s_early_le_timer.process = early_le_timer_cb;
++                btstack_run_loop_set_timer(&s_early_le_timer, 100);
++                btstack_run_loop_add_timer(&s_early_le_timer);
++                return;
++            }
++            s_early_le_handle = UNI_BT_CONN_HANDLE_INVALID;
++        }
++    }
++#endif
++    start_hogp_gatt_after_params(device);
+ }
+ 
+ static void uni_device_information_packet_handler(uint8_t packet_type,
+@@ -828,6 +906,7 @@
+     type = hci_event_packet_get_type(packet);
+     switch (type) {
+         case SM_EVENT_JUST_WORKS_REQUEST:
++            ogxm_le_security_diag(sm_event_just_works_request_get_handle(packet), 1, 0, 0);
+             logi("Just works requested\n");
+             sm_just_works_confirm(sm_event_just_works_request_get_handle(packet));
+             break;
+@@ -852,6 +931,7 @@
+                  sm_event_identity_resolving_succeeded_get_identity_addr_type(packet), bd_addr_to_str(addr));
+             break;
+         case SM_EVENT_PAIRING_STARTED:
++            ogxm_le_security_diag(sm_event_pairing_started_get_handle(packet), 2, 0, 0);
+             logi("SM_EVENT_PAIRING_STARTED\n");
+             break;
+         case SM_EVENT_IDENTITY_CREATED:
+@@ -865,6 +945,7 @@
+                  sm_event_reencryption_started_get_addr_type(packet), bd_addr_to_str(addr));
+             /* Xbox: do not re-encrypt — that path is not first-connect. Force Just Works. */
+             con_handle = sm_event_reencryption_started_get_handle(packet);
++            ogxm_le_security_diag(con_handle, 3, 0, 0);
+             device = uni_hid_device_get_instance_for_connection_handle(con_handle);
+             if (device && ogxm_device_is_xbox_ble(device)) {
+                 bd_addr_type_t addr_type = (bd_addr_type_t)sm_event_reencryption_started_get_addr_type(packet);
+@@ -876,6 +957,7 @@
+             break;
+         case SM_EVENT_REENCRYPTION_COMPLETE:
+             con_handle = sm_event_reencryption_complete_get_handle(packet);
++            ogxm_le_security_diag(con_handle, 4, sm_event_reencryption_complete_get_status(packet), 0);
+             switch (sm_event_reencryption_complete_get_status(packet)) {
+                 case ERROR_CODE_SUCCESS:
+                     logi("Re-encryption complete, success\n");
+@@ -938,6 +1020,8 @@
+             sm_event_pairing_complete_get_address(packet, addr);
+             device = uni_hid_device_get_instance_for_address(addr);
+             con_handle = sm_event_pairing_complete_get_handle(packet);
++            ogxm_le_security_diag(con_handle, 5, sm_event_pairing_complete_get_status(packet),
++                                  sm_event_pairing_complete_get_reason(packet));
+             if (!device) {
+                 loge("SM_EVENT_PAIRING_COMPLETE: no device for addr %s (already deleted)\n", bd_addr_to_str(addr));
+                 break;
+@@ -1085,6 +1169,19 @@
+             // gap_start_scan();
+             break;
+ 
++#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++        case HCI_SUBEVENT_LE_CONNECTION_UPDATE_COMPLETE:
++            if (s_early_le_handle != UNI_BT_CONN_HANDLE_INVALID &&
++                hci_subevent_le_connection_update_complete_get_connection_handle(packet) == s_early_le_handle) {
++                const uint8_t rc = hci_subevent_le_connection_update_complete_get_status(packet);
++                const uint16_t iv = hci_subevent_le_connection_update_complete_get_conn_interval(packet);
++                s_early_le_confirmed = rc == 0 && iv == 6 &&
++                    hci_subevent_le_connection_update_complete_get_conn_latency(packet) == 0 &&
++                    hci_subevent_le_connection_update_complete_get_supervision_timeout(packet) == 300;
++                ogxm_early_le_diag(s_early_le_handle, 3, rc, iv);
++            }
++            break;
++#endif
+         case HCI_SUBEVENT_LE_ADVERTISING_REPORT:
+             // Safely ignore it, we handle the GAP advertising report instead
+             break;
+@@ -1129,6 +1226,8 @@
+         return;
+     }
+ 
++    ogxm_le_security_diag(con_handle, 6, hci_event_encryption_change_get_status(packet),
++                          hci_event_encryption_change_get_encryption_enabled(packet));
+     logi("Connection encrypted: %u\n", hci_event_encryption_change_get_encryption_enabled(packet));
+     if (hci_event_encryption_change_get_encryption_enabled(packet) == 0) {
+         logi("Encryption failed -> abort\n");
+@@ -1251,6 +1350,9 @@
+ }
+ 
+ void uni_bt_le_on_hci_disconnection_complete(uint16_t channel, const uint8_t* packet, uint16_t size) {
++#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++    early_le_cancel(hci_event_disconnection_complete_get_connection_handle(packet));
++#endif
+     ARG_UNUSED(channel);
+     ARG_UNUSED(packet);
+     ARG_UNUSED(size);

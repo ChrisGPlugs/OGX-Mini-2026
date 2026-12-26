@@ -1839,6 +1839,24 @@ extern "C" void ogxm_hids_diag_cccd(uint16_t cid, uint16_t value_handle,
                 static_cast<unsigned>(status));
 }
 
+extern "C" void ogxm_le_security_diag(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
+    const char* label = stage == 0 ? "policy (0=JW)" :
+                        stage == 1 ? "Just Works" :
+                        stage == 2 ? "pair start" :
+                        stage == 3 ? "re-encrypt start" :
+                        stage == 4 ? "re-encrypt done" :
+                        stage == 5 ? "pair done" : "encryption";
+    diag::event(to_ms_since_boot(get_absolute_time()), "SM %s h%04x rc=%02x detail=%02x",
+                label, static_cast<unsigned>(handle), static_cast<unsigned>(status),
+                static_cast<unsigned>(detail));
+}
+extern "C" void ogxm_early_le_diag(uint16_t handle, uint8_t stage, int status, uint16_t interval) {
+    const char* label = stage == 0 ? "request" :
+                        stage == 1 ? "confirmed" :
+                        stage == 2 ? "timeout" : "update event";
+    diag::event(to_ms_since_boot(get_absolute_time()), "Early LE %s h%04x rc=%d iv=%u",
+                label, static_cast<unsigned>(handle), status, static_cast<unsigned>(interval));
+}
 extern "C" void ogxm_xbox_init_diag(uint16_t cid, uint8_t stage, uint8_t status) {
     if (stage == 2 && s_diag_keepalive_logs >= 6)
         return;

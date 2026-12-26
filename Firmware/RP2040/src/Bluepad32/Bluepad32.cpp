@@ -1854,6 +1854,11 @@ extern "C" void ogxm_le_security_diag(uint16_t handle, uint8_t stage, uint8_t st
                 label, static_cast<unsigned>(handle), static_cast<unsigned>(status),
                 static_cast<unsigned>(detail));
 }
+extern "C" void ogxm_hid_map_diag(uint16_t id, uint8_t stage, uint8_t status, uint16_t len) {
+    const char* label = stage == 0 ? "live read" : stage == 1 ? "ready" : "service fail";
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID map %s id=%04x rc=%02x len=%u",
+                label, static_cast<unsigned>(id), static_cast<unsigned>(status), static_cast<unsigned>(len));
+}
 extern "C" void ogxm_early_le_diag(uint16_t handle, uint8_t stage, int status, uint16_t interval) {
     const char* label = stage == 0 ? "request" :
                         stage == 1 ? "confirmed" :

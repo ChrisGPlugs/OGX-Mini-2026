@@ -84,10 +84,15 @@ diff --git a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c b/src/comp
 diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/bt/uni_bt_le.c
 --- a/src/components/bluepad32/bt/uni_bt_le.c
 +++ b/src/components/bluepad32/bt/uni_bt_le.c
-@@ -113,6 +113,26 @@
+@@ -113,6 +113,31 @@
  static uni_hid_device_t* s_hogp_pending_device;
  static uint8_t s_hogp_ready_retries;
  
++/* Trace the live Report Map experiment without logging the descriptor itself. */
++__attribute__((weak)) void ogxm_hid_map_diag(uint16_t id, uint8_t stage, uint8_t status, uint16_t len) {
++    (void)id; (void)stage; (void)status; (void)len;
++}
++
 +/* Diagnostic only: trace security state without changing pairing policy. */
 +__attribute__((weak)) void ogxm_le_security_diag(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
 +    (void)handle; (void)stage; (void)status; (void)detail;
@@ -111,7 +116,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
  static void triton_start_valve_gatt(void* context) {
      uni_hid_device_t* device = (uni_hid_device_t*)context;
      if (!device)
-@@ -164,6 +184,19 @@
+@@ -164,6 +189,30 @@
      }
  }
  
@@ -128,10 +133,21 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
 +#endif
 +}
 +
++/* DIS has identified the controller by the time discovery starts. Limit this test
++ * to the model 1708's BLE PID, and only the Pico 2 W BT-only diagnostic. */
++static bool ogxm_diag_live_xbox_map(const uni_hid_device_t* device) {
++#if defined(CONFIG_OGXM_DIAG_BT_ONLY) && defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++    return device != NULL && device->vendor_id == 0x045e && device->product_id == 0x0b20;
++#else
++    (void)device;
++    return false;
++#endif
++}
++
  static bool ogxm_device_is_switch2(const uni_hid_device_t* device) {
      return device->product_id == UNI_SW2_PRO_PID || device->product_id == UNI_SW2_JOYCON_L_PID ||
             device->product_id == UNI_SW2_JOYCON_R_PID;
-@@ -180,7 +213,20 @@
+@@ -180,7 +229,20 @@
                                      hci_con_handle_t con_handle,
                                      bd_addr_type_t peer_type,
                                      const bd_addr_t addr) {
@@ -153,7 +169,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
          bd_addr_t delete_addr;
          memcpy(delete_addr, addr, sizeof(bd_addr_t));
          gap_delete_bonding(peer_type, delete_addr);
-@@ -198,6 +244,9 @@
+@@ -198,6 +260,9 @@
      uint8_t status;
      uni_hid_device_t* device;
  
@@ -163,7 +179,38 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
      if (s_dis_query_handle == con_handle)
          s_dis_query_handle = UNI_BT_CONN_HANDLE_INVALID;
      if (s_hogp_pending_device && s_hogp_pending_device->conn.handle == con_handle) {
-@@ -529,7 +578,7 @@
+@@ -396,6 +461,8 @@
+                     {
+                         const uint8_t* dd = hids_host_descriptor_storage_get_descriptor_data(hids_cid, 0);
+                         uint16_t dl = hids_host_descriptor_storage_get_descriptor_len(hids_cid, 0);
++                        if (ogxm_diag_live_xbox_map(device))
++                            ogxm_hid_map_diag(device->conn.handle, 1, dd && dl > 0 ? 0 : 1, dl);
+                         if (dd && dl > 0)
+                             uni_hid_device_set_hid_descriptor(device, dd, dl);
+                     }
+@@ -409,6 +476,9 @@
+                         resume_scanning_hint();
+                     break;
+                 default:
++#if defined(CONFIG_OGXM_DIAG_BT_ONLY) && defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++                    ogxm_hid_map_diag(gattservice_subevent_hid_service_connected_get_hids_cid(packet), 2, status, 0);
++#endif
+                     loge("HID service client connection failed, err 0x%02x.\n", status);
+                     break;
+             }
+@@ -478,7 +548,10 @@
+     hog_stop_radio_contention();
+     uni_hid_device_kick_connection_timeout(device);
+ 
+-    if (ogxm_device_is_xbox_ble(device) || device->vendor_id == 0x045e) {
++    if (ogxm_diag_live_xbox_map(device)) {
++        // Do not seed: let hids_host read the peripheral's actual Report Map.
++        ogxm_hid_map_diag(device->conn.handle, 0, 0, 0);
++    } else if (ogxm_device_is_xbox_ble(device) || device->vendor_id == 0x045e) {
+         uint16_t desc_len = 0;
+         const uint8_t* desc = uni_hid_parser_xboxone_ble_hid_descriptor(&desc_len);
+         hids_host_set_seed_hid_descriptor(device->conn.handle, desc, desc_len);
+@@ -529,7 +602,7 @@
      start_hogp_gatt_now(device);
  }
  
@@ -172,7 +219,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
      uni_hid_device_t* device = (uni_hid_device_t*)context;
  
      if (!device)
-@@ -552,6 +601,59 @@
+@@ -552,6 +625,59 @@
      }
  
      start_hogp_gatt_now(device);
@@ -232,7 +279,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
  }
  
  static void uni_device_information_packet_handler(uint8_t packet_type,
-@@ -613,7 +715,8 @@
+@@ -613,7 +739,8 @@
                       * Xbox BLE that already re-encrypted with a host bond: tear down and
                       * force a Just Works reconnect (bonded path stalls HOGP / kills input).
                       */
@@ -242,7 +289,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
                          bd_addr_t bond_addr;
                          memcpy(bond_addr, device->conn.btaddr, sizeof(bd_addr_t));
                          logi("Xbox BLE: bonded session after DIS — drop for Just Works reconnect\n");
-@@ -831,6 +934,7 @@
+@@ -831,6 +958,7 @@
      type = hci_event_packet_get_type(packet);
      switch (type) {
          case SM_EVENT_JUST_WORKS_REQUEST:
@@ -250,7 +297,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
              logi("Just works requested\n");
              sm_just_works_confirm(sm_event_just_works_request_get_handle(packet));
              break;
-@@ -850,14 +954,17 @@
+@@ -850,14 +978,17 @@
              logi("Identity resolving failed for %s\n\n", bd_addr_to_str(addr));
              break;
          case SM_EVENT_IDENTITY_RESOLVING_SUCCEEDED:
@@ -268,7 +315,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
              sm_event_identity_created_get_identity_address(packet, addr);
              logi("Identity created: type %u address %s\n", sm_event_identity_created_get_identity_addr_type(packet),
                   bd_addr_to_str(addr));
-@@ -868,8 +975,9 @@
+@@ -868,8 +999,9 @@
                   sm_event_reencryption_started_get_addr_type(packet), bd_addr_to_str(addr));
              /* Xbox: do not re-encrypt — that path is not first-connect. Force Just Works. */
              con_handle = sm_event_reencryption_started_get_handle(packet);
@@ -279,7 +326,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
                  bd_addr_type_t addr_type = (bd_addr_type_t)sm_event_reencryption_started_get_addr_type(packet);
                  logi("Xbox BLE: abort re-encryption, Just Works pair\n");
                  gap_delete_bonding(addr_type, addr);
-@@ -879,13 +987,14 @@
+@@ -879,13 +1011,14 @@
              break;
          case SM_EVENT_REENCRYPTION_COMPLETE:
              con_handle = sm_event_reencryption_complete_get_handle(packet);
@@ -295,7 +342,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
                          bd_addr_t bond_addr;
                          bd_addr_type_t addr_type =
                              (bd_addr_type_t)sm_event_reencryption_complete_get_addr_type(packet);
-@@ -919,6 +1028,10 @@
+@@ -919,6 +1052,10 @@
                          logi("Switch2: retry SMP after bond clear\n");
                          sm_set_authentication_requirements(0);
                          sm_request_pairing(con_handle);
@@ -306,7 +353,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
                      } else if (device && ogxm_device_is_xbox_ble(device)) {
                          logi("Xbox BLE: Just Works pair after bond mismatch\n");
                          sm_set_authentication_requirements(0);
-@@ -941,6 +1054,8 @@
+@@ -941,6 +1078,8 @@
              sm_event_pairing_complete_get_address(packet, addr);
              device = uni_hid_device_get_instance_for_address(addr);
              con_handle = sm_event_pairing_complete_get_handle(packet);
@@ -315,7 +362,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
              if (!device) {
                  loge("SM_EVENT_PAIRING_COMPLETE: no device for addr %s (already deleted)\n", bd_addr_to_str(addr));
                  break;
-@@ -950,6 +1065,7 @@
+@@ -950,6 +1089,7 @@
              switch (status) {
                  case ERROR_CODE_SUCCESS:
                      logi("Pairing complete, success\n");
@@ -323,7 +370,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
                      s_ble_auth_mismatch_retry = 0;
                      s_le_reencryption_succeeded = false;
                      /* First-time pair (not re-encryption): continue to DIS → HIDS.
-@@ -1088,6 +1204,19 @@
+@@ -1088,6 +1228,19 @@
              // gap_start_scan();
              break;
  
@@ -343,7 +390,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
          case HCI_SUBEVENT_LE_ADVERTISING_REPORT:
              // Safely ignore it, we handle the GAP advertising report instead
              break;
-@@ -1132,6 +1261,8 @@
+@@ -1132,6 +1285,8 @@
          return;
      }
  
@@ -352,7 +399,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
      logi("Connection encrypted: %u\n", hci_event_encryption_change_get_encryption_enabled(packet));
      if (hci_event_encryption_change_get_encryption_enabled(packet) == 0) {
          logi("Encryption failed -> abort\n");
-@@ -1254,6 +1385,9 @@
+@@ -1254,6 +1409,9 @@
  }
  
  void uni_bt_le_on_hci_disconnection_complete(uint16_t channel, const uint8_t* packet, uint16_t size) {

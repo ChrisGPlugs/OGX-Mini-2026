@@ -1,0 +1,59 @@
+diff --git a/src/ble/gatt-service/hids_host.c b/src/ble/gatt-service/hids_host.c
+--- a/src/ble/gatt-service/hids_host.c
++++ b/src/ble/gatt-service/hids_host.c
+@@ -76,6 +76,14 @@
+ static btstack_linked_list_t clients;
+ static uint16_t hids_cid_counter = 0;
+ 
++/* OGX diagnostic: source of the synchronous HID event (0 unknown, 1 GET, 2 notify). */
++static uint8_t s_ogxm_hid_report_source;
++uint8_t ogxm_hids_report_source(void) { return s_ogxm_hid_report_source; }
++__attribute__((weak)) void ogxm_hids_diag_cccd(uint16_t cid, uint16_t value_handle,
++                                             uint8_t report_id, uint8_t stage, uint8_t status) {
++    (void)cid; (void)value_handle; (void)report_id; (void)stage; (void)status;
++}
++
+ static uint8_t * hids_host_descriptor_storage;
+ static uint16_t  hids_host_descriptor_storage_len;
+ 
+@@ -646,7 +654,10 @@
+     uint8_t * in_place_event = &packet[offset];
+     hids_host_setup_report_event_with_report_id(client, report_index, in_place_event,
+                                                   gatt_event_notification_get_value_length(packet));
++    const uint8_t previous_source = s_ogxm_hid_report_source;
++    s_ogxm_hid_report_source = 2;
+     (*client->client_handler)(HCI_EVENT_GATTSERVICE_META, client->cid, in_place_event, size - offset);
++    s_ogxm_hid_report_source = previous_source;
+ }
+ 
+ static void hids_host_handle_report_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
+@@ -680,7 +691,10 @@
+     uint8_t * in_place_event = &packet[offset];
+     hids_host_setup_report_event_with_report_id(client, report_index, in_place_event,
+                                                   gatt_event_characteristic_value_query_result_get_value_length(packet));
++    const uint8_t previous_source = s_ogxm_hid_report_source;
++    s_ogxm_hid_report_source = 1;
+     (*client->client_handler)(HCI_EVENT_GATTSERVICE_META, client->cid, in_place_event, size - offset);
++    s_ogxm_hid_report_source = previous_source;
+ }
+ 
+ static void hids_host_send_next_query(void * context){
+@@ -858,6 +872,8 @@
+ 
+             // end of write marked in GATT_EVENT_QUERY_COMPLETE
+             att_status = gatt_client_write_client_characteristic_configuration(&handle_gatt_client_event, client->con_handle, &characteristic, GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION);
++            ogxm_hids_diag_cccd(client->cid, characteristic.value_handle,
++                               client->reports[client->report_index].report_id, 0, att_status);
+ 
+             if (att_status == ERROR_CODE_SUCCESS){
+                 gatt_client_listen_for_characteristic_value_updates(
+@@ -1429,6 +1445,9 @@
+                     break;
+ 
+                 case HIDS_HOST_STATE_W4_INPUT_REPORTS_ENABLED:
++                    ogxm_hids_diag_cccd(client->cid, client->reports[client->report_index].value_handle,
++                                       client->reports[client->report_index].report_id, 1,
++                                       gatt_event_query_complete_get_att_status(packet));
+                     if (hids_host_report_next_notification_report_index(client)){
+                         break;
+                     }

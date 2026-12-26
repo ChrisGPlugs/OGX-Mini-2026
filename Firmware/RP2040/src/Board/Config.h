@@ -16,7 +16,12 @@
 #define OGX_LIVE            12
 #define BOARDS_COUNT        13
 
-#define SYSCLOCK_KHZ 240000
+// Diagnostic: retain the normal clock for all other targets.
+#if defined(CONFIG_OGXM_BOARD_PI_PICO2W) && defined(CONFIG_OGXM_DIAG_BT_ONLY)
+    #define SYSCLOCK_KHZ 150000
+#else
+    #define SYSCLOCK_KHZ 240000
+#endif
 
 #ifndef MAX_GAMEPADS
     #define MAX_GAMEPADS 1

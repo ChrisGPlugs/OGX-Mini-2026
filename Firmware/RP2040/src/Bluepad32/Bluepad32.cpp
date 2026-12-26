@@ -61,7 +61,15 @@ static_assert((CONFIG_BLUEPAD32_MAX_DEVICES >= MAX_GAMEPADS),
 static bool s_diag_first_raw[CONFIG_BLUEPAD32_MAX_DEVICES]{};
 static bool s_diag_first_parsed[CONFIG_BLUEPAD32_MAX_DEVICES]{};
 static bool s_diag_first_forwarded[CONFIG_BLUEPAD32_MAX_DEVICES]{};
-static uint16_t s_diag_get_count[CONFIG_BLUEPAD32_MAX_DEVICES]{};
+struct DiagInputSamples {
+    uint8_t previous[64]{};
+    uint16_t length{};
+    uint32_t count{};
+    uint32_t changes{};
+};
+static DiagInputSamples s_diag_samples[CONFIG_BLUEPAD32_MAX_DEVICES][2]{};
+static uint8_t s_diag_keepalive_logs{};
+static uint8_t s_diag_write_logs[4]{};
 static bool s_diag_notify_seen[CONFIG_BLUEPAD32_MAX_DEVICES]{};
 extern "C" uint8_t ogxm_hids_report_source(void);
 
@@ -650,7 +658,8 @@ static void device_connected_cb(uni_hid_device_t* device) {
     const int bt_idx = uni_hid_device_get_idx_for_instance(device);
     if (bt_idx >= 0 && bt_idx < CONFIG_BLUEPAD32_MAX_DEVICES) {
         s_diag_first_raw[bt_idx] = s_diag_first_parsed[bt_idx] = s_diag_first_forwarded[bt_idx] = false;
-        s_diag_get_count[bt_idx] = 0;
+        s_diag_samples[bt_idx][0] = {};
+        s_diag_samples[bt_idx][1] = {};
         s_diag_notify_seen[bt_idx] = false;
         diag::event(to_ms_since_boot(get_absolute_time()), "BT slot %d connected (before ready)", bt_idx);
     }
@@ -1820,10 +1829,37 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
 /* Diagnostic hooks from the pinned BTstack and Bluepad32 patches. */
 extern "C" void ogxm_hids_diag_cccd(uint16_t cid, uint16_t value_handle,
                                     uint8_t report_id, uint8_t stage, uint8_t status) {
+    if (stage == 0) {
+        s_diag_keepalive_logs = 0;
+        std::memset(s_diag_write_logs, 0, sizeof(s_diag_write_logs));
+    }
     diag::event(to_ms_since_boot(get_absolute_time()), "HID CCCD %s cid %u id %u handle %04x rc=%02x",
                 stage == 0 ? "request" : "complete", static_cast<unsigned>(cid),
                 static_cast<unsigned>(report_id), static_cast<unsigned>(value_handle),
                 static_cast<unsigned>(status));
+}
+
+extern "C" void ogxm_xbox_init_diag(uint16_t cid, uint8_t stage, uint8_t status) {
+    if (stage == 2 && s_diag_keepalive_logs >= 6)
+        return;
+    if (stage == 2)
+        ++s_diag_keepalive_logs;
+    const char* label = stage == 0 ? "exit suspend" :
+                        stage == 1 ? "first input init src" :
+                        stage == 2 ? "keepalive queue" : "notify stops poll src";
+    diag::event(to_ms_since_boot(get_absolute_time()), "Xbox %s cid %u rc=%02x",
+                label, static_cast<unsigned>(cid), static_cast<unsigned>(status));
+}
+extern "C" void ogxm_hids_diag_write(uint16_t cid, uint16_t handle,
+                                      uint8_t id, uint8_t stage, uint8_t status) {
+    if (stage >= 4 || s_diag_write_logs[stage] >= 6)
+        return;
+    ++s_diag_write_logs[stage];
+    const char* label = stage == 0 ? "write req" : stage == 1 ? "write ATT done" :
+                        stage == 2 ? "control point no-rsp" : "protocol no-rsp";
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID %s cid %u id/val %u h%04x rc=%02x",
+                label, static_cast<unsigned>(cid), static_cast<unsigned>(id),
+                static_cast<unsigned>(handle), static_cast<unsigned>(status));
 }
 
 extern "C" void ogxm_xbox_poll_diag(uint16_t cid, uint16_t attempt, uint8_t status) {
@@ -1848,14 +1884,29 @@ extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8
     }
     if (d->vendor_id == 0x045e && d->product_id == 0x0b20) {
         const uint8_t origin = ogxm_hids_report_source();
-        if (origin == 1) {
-            const unsigned count = ++s_diag_get_count[slot];
-            if (count == 1 || count == 10 || count % 25 == 0)
-                diag::event(to_ms_since_boot(get_absolute_time()), "Xbox solicited GET report #%u id %02x",
-                            count, static_cast<unsigned>(report[0]));
-        } else if (origin == 2 && report[0] == 0x01 && !s_diag_notify_seen[slot]) {
+        if (origin == 2 && report[0] == 0x01 && !s_diag_notify_seen[slot]) {
             s_diag_notify_seen[slot] = true;
             diag::event(to_ms_since_boot(get_absolute_time()), "Xbox first unsolicited INPUT notification id 01");
+        }
+        // Compare only input report 1, independently for reads and notifications.
+        if ((origin == 1 || origin == 2) && report[0] == 0x01 && len <= 64) {
+            auto& sample = s_diag_samples[slot][origin - 1];
+            const bool changed = sample.count != 0 &&
+                (sample.length != len || std::memcmp(sample.previous, report, len) != 0);
+            ++sample.count;
+            if (changed)
+                ++sample.changes;
+            std::memcpy(sample.previous, report, len);
+            sample.length = len;
+            const bool first_change = changed && sample.changes == 1;
+            const bool checkpoint = origin == 1 ?
+                (sample.count == 1 || sample.count == 10 || sample.count % 25 == 0) :
+                (sample.count == 1 || sample.count == 100 || sample.count == 500);
+            if (checkpoint || first_change)
+                diag::event(to_ms_since_boot(get_absolute_time()), "Xbox %s #%lu changed=%lu len=%u",
+                            origin == 1 ? "GET" : "NOTIFY",
+                            static_cast<unsigned long>(sample.count),
+                            static_cast<unsigned long>(sample.changes), static_cast<unsigned>(len));
         }
     }
     /* Input timing per physical device (each half of a merged Joy-Con pair on its own); Switch

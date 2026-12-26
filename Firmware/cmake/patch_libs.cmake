@@ -195,9 +195,15 @@ function(apply_lib_patches EXTERNAL_DIR)
     ogxm_apply_patch_series("Bluepad32 output queue" "${BLUEPAD32_PATH}"
         "${EXTERNAL_DIR}/patches/bluepad32_output_ring_buffer.diff")
 
+    # Temporary diagnostic: preserve GET versus NOTIFY provenance through the HID event.
+    ogxm_apply_patch_series("BTstack HID report source diagnostic" "${BTSTACK_PATH}"
+        "${EXTERNAL_DIR}/patches/btstack_hids_report_source_diag.diff")
+
     # Diagnostics hooks: raw input reports and BLE Device Information values (Diagnostics/).
     ogxm_apply_patch_series("Bluepad32 diagnostics hooks" "${BLUEPAD32_PATH}"
         "${EXTERNAL_DIR}/patches/bluepad32_diagnostics_hooks.diff")
+    ogxm_apply_patch_series("Bluepad32 Xbox HID polling diagnostic" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_xbox_hid_poll_diag.diff")
 
     # Pico SDK 2.1.x still lists BTstack's old hids_client.c; Bluepad32's BTstack
     # v1.8 renamed it to hids_host.c. Patch the SDK cmake when using that tree.

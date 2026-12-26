@@ -151,6 +151,7 @@ private:
     void suspend_delayed();
     void resume_delayed();
     void timer_irq_handler();
+    void arm_next_target_unsafe(); // caller holds spinlock_delayed_
     static uint64_t get_time_64_us();
 
     static inline void timer_irq_wrapper_c0()

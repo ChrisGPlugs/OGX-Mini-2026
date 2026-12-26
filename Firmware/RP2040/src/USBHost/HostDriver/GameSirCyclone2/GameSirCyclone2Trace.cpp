@@ -3,13 +3,13 @@
 #include <cstdio>
 #include <cstring>
 
-#include "host/usbh.h"
 #include "pico/time.h"
 
 #include "Board/Config.h"
 #include "Board/ogxm_log.h"
 
-#if defined(CONFIG_OGXM_DEBUG)
+#if defined(CONFIG_OGXM_DEBUG) && defined(CONFIG_EN_USB_HOST)
+#include "host/usbh.h"
 
 namespace GameSirCyclone2Trace {
 namespace {
@@ -604,7 +604,7 @@ void log_host_ctrl(uint8_t address, uint8_t bm_req, uint8_t b_req,
 
 } // namespace GameSirCyclone2Trace
 
-#else // !CONFIG_OGXM_DEBUG
+#else // !CONFIG_OGXM_DEBUG or no USB host
 
 namespace GameSirCyclone2Trace {
 void on_bus_attach(uint8_t) {}
@@ -644,7 +644,7 @@ void note_controller_personality_mounted(uint16_t, uint16_t) {}
 void log_unified_banner(uint16_t, uint16_t, const char*, bool, const char*) {}
 } // namespace GameSirCyclone2Trace
 
-#endif // CONFIG_OGXM_DEBUG
+#endif // CONFIG_OGXM_DEBUG && CONFIG_EN_USB_HOST
 
 /* Always linked — XInput final face-swap gate (not debug-only). */
 namespace GameSirCyclone2Trace {

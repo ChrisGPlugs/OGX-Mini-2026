@@ -1,44 +1,59 @@
 diff --git a/src/ble/gatt-service/hids_host.c b/src/ble/gatt-service/hids_host.c
 --- a/src/ble/gatt-service/hids_host.c
 +++ b/src/ble/gatt-service/hids_host.c
-@@ -76,6 +76,14 @@
+@@ -76,6 +76,23 @@
  static btstack_linked_list_t clients;
  static uint16_t hids_cid_counter = 0;
  
 +/* OGX diagnostic: source of the synchronous HID event (0 unknown, 1 GET, 2 notify). */
 +static uint8_t s_ogxm_hid_report_source;
 +uint8_t ogxm_hids_report_source(void) { return s_ogxm_hid_report_source; }
++static uint8_t s_ogxm_hid_report_id;
++uint8_t ogxm_hids_report_id(void) { return s_ogxm_hid_report_id; }
 +__attribute__((weak)) void ogxm_hids_diag_cccd(uint16_t cid, uint16_t value_handle,
 +                                             uint8_t report_id, uint8_t stage, uint8_t status) {
 +    (void)cid; (void)value_handle; (void)report_id; (void)stage; (void)status;
 +}
 +
++/* stage 0: write request submitted; 1: ATT completion; 2: control point sent
++ * without response (local stack status only); 3: protocol mode sent. */
++__attribute__((weak)) void ogxm_hids_diag_write(uint16_t cid, uint16_t handle,
++                                              uint8_t id, uint8_t stage, uint8_t status) {
++    (void)cid; (void)handle; (void)id; (void)stage; (void)status;
++}
++
  static uint8_t * hids_host_descriptor_storage;
  static uint16_t  hids_host_descriptor_storage_len;
  
-@@ -646,7 +654,10 @@
+@@ -646,7 +663,13 @@
      uint8_t * in_place_event = &packet[offset];
      hids_host_setup_report_event_with_report_id(client, report_index, in_place_event,
                                                    gatt_event_notification_get_value_length(packet));
 +    const uint8_t previous_source = s_ogxm_hid_report_source;
++    const uint8_t previous_id = s_ogxm_hid_report_id;
++    s_ogxm_hid_report_id = client->reports[report_index].report_id;
 +    s_ogxm_hid_report_source = 2;
      (*client->client_handler)(HCI_EVENT_GATTSERVICE_META, client->cid, in_place_event, size - offset);
 +    s_ogxm_hid_report_source = previous_source;
++    s_ogxm_hid_report_id = previous_id;
  }
  
  static void hids_host_handle_report_event(uint8_t packet_type, uint16_t channel, uint8_t *packet, uint16_t size) {
-@@ -680,7 +691,10 @@
+@@ -680,7 +703,13 @@
      uint8_t * in_place_event = &packet[offset];
      hids_host_setup_report_event_with_report_id(client, report_index, in_place_event,
                                                    gatt_event_characteristic_value_query_result_get_value_length(packet));
 +    const uint8_t previous_source = s_ogxm_hid_report_source;
++    const uint8_t previous_id = s_ogxm_hid_report_id;
++    s_ogxm_hid_report_id = client->reports[report_index].report_id;
 +    s_ogxm_hid_report_source = 1;
      (*client->client_handler)(HCI_EVENT_GATTSERVICE_META, client->cid, in_place_event, size - offset);
 +    s_ogxm_hid_report_source = previous_source;
++    s_ogxm_hid_report_id = previous_id;
  }
  
  static void hids_host_send_next_query(void * context){
-@@ -858,6 +872,8 @@
+@@ -858,6 +887,8 @@
  
              // end of write marked in GATT_EVENT_QUERY_COMPLETE
              att_status = gatt_client_write_client_characteristic_configuration(&handle_gatt_client_event, client->con_handle, &characteristic, GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION);
@@ -47,7 +62,35 @@ diff --git a/src/ble/gatt-service/hids_host.c b/src/ble/gatt-service/hids_host.c
  
              if (att_status == ERROR_CODE_SUCCESS){
                  gatt_client_listen_for_characteristic_value_updates(
-@@ -1429,6 +1445,9 @@
+@@ -888,6 +919,8 @@
+                 &handle_gatt_client_event, client->con_handle,
+                 client->reports[client->report_index].value_handle,
+                 client->report_len, (uint8_t *)client->report);
++            ogxm_hids_diag_write(client->cid, client->reports[client->report_index].value_handle,
++                                 client->reports[client->report_index].report_id, 0, att_status);
+             UNUSED(att_status);
+             break;
+ 
+@@ -961,6 +994,8 @@
+             att_status = gatt_client_write_value_of_characteristic_without_response(
+                 client->con_handle,
+                 client->services[client->service_index].protocol_mode_value_handle, 1, (uint8_t *)&client->required_protocol_mode);
++            ogxm_hids_diag_write(client->cid, client->services[client->service_index].protocol_mode_value_handle,
++                                 client->required_protocol_mode, 3, att_status);
+ 
+ #ifdef ENABLE_TESTING_SUPPORT
+             printf("\n\nSet report mode %d of service %d, status 0x%02x", client->required_protocol_mode, client->service_index, att_status);
+@@ -997,7 +1032,8 @@
+             printf("    Write characteristic [service %d, handle 0x%04X]:\n", client->service_index, client->handle);
+ #endif
+             client->state = HIDS_HOST_STATE_CONNECTED;
+-            (void) gatt_client_write_value_of_characteristic_without_response(client->con_handle, client->handle, 1, (uint8_t *) &client->value);
++            att_status = gatt_client_write_value_of_characteristic_without_response(client->con_handle, client->handle, 1, (uint8_t *) &client->value);
++            ogxm_hids_diag_write(client->cid, client->handle, client->value, 2, att_status);
+             break;
+ 
+         default:
+@@ -1429,6 +1465,9 @@
                      break;
  
                  case HIDS_HOST_STATE_W4_INPUT_REPORTS_ENABLED:
@@ -57,3 +100,22 @@ diff --git a/src/ble/gatt-service/hids_host.c b/src/ble/gatt-service/hids_host.c
                      if (hids_host_report_next_notification_report_index(client)){
                          break;
                      }
+@@ -1456,6 +1495,9 @@
+ 
+                 case HIDS_HOST_W4_WRITE_REPORT_DONE:
+                     {
++                        ogxm_hids_diag_write(client->cid, client->reports[client->report_index].value_handle,
++                                             client->reports[client->report_index].report_id, 1,
++                                             gatt_event_query_complete_get_att_status(packet));
+                         client->state = HIDS_HOST_STATE_CONNECTED;
+ 
+                         // emit empty report to signal done
+@@ -1698,7 +1740,7 @@
+     client->value = value;
+ 
+     client->state = HIDS_HOST_W2_WRITE_VALUE_OF_CHARACTERISTIC_WITHOUT_RESPONSE;
+-    hids_host_request_to_send_write_without_response(client);
++    hids_host_request_to_send_next_query(client);
+     return ERROR_CODE_SUCCESS;
+ }
+ 

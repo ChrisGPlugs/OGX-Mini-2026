@@ -75,7 +75,11 @@
 #define CFG_TUD_ENABLED       1
 #define CFG_TUD_MAX_SPEED     BOARD_TUD_MAX_SPEED
 // Enable Host stack, Default is max speed that hardware controller could support with on-chip PHY
+#if defined(CONFIG_OGXM_DIAG_BT_ONLY)
+#define CFG_TUH_ENABLED       0
+#else
 #define CFG_TUH_ENABLED       1
+#endif
 #define CFG_TUH_MAX_SPEED     BOARD_TUH_MAX_SPEED
 
 /* USB DMA on some MCUs can only access a specific SRAM region with restriction on alignment.

@@ -358,6 +358,27 @@ else()
 endif()
 message(STATUS "Joy-Con motion: pair IMU ${OGXM_JOYCON_PAIR_IMU_SIDE}, pair ${OGXM_JOYCON_PAIR_ORIENTATION}, solo ${OGXM_JOYCON_SOLO_ORIENTATION}")
 
+# Diagnostic-only option, scoped to Wi-Fi Pico boards with native USB device mode.
+option(OGXM_DIAG_BT_ONLY "Disable PIO USB host for Bluetooth diagnostics" OFF)
+if(OGXM_DIAG_BT_ONLY)
+    if(NOT (OGXM_BOARD STREQUAL "PI_PICOW" OR OGXM_BOARD STREQUAL "PI_PICO2W"))
+        message(FATAL_ERROR "OGXM_DIAG_BT_ONLY requires PI_PICOW or PI_PICO2W")
+    endif()
+    if(OGXM_FIXED_DRIVER STREQUAL "WII")
+        message(FATAL_ERROR "OGXM_DIAG_BT_ONLY does not support Wii output (requires USB host)")
+    endif()
+    set(EN_USB_HOST FALSE)
+    add_compile_definitions(CONFIG_OGXM_DIAG_BT_ONLY=1)
+    message(STATUS "BT-only diagnostic: USB host disabled; native USB device retained.")
+endif()
+
+# Cyclone2Trace also owns the shared Bluetooth/XInput face-map state.
+if(EN_USB_HOST OR EN_BLUETOOTH)
+    list(APPEND SOURCES_BOARD
+        ${SRC}/USBHost/HostDriver/GameSirCyclone2/GameSirCyclone2Trace.cpp
+    )
+endif()
+
 if(EN_USB_HOST)
     message(STATUS "USB host enabled.")
     add_compile_definitions(CONFIG_EN_USB_HOST=1)
@@ -376,7 +397,6 @@ if(EN_USB_HOST)
         ${SRC}/USBHost/HostDriver/HIDGeneric/HIDGeneric.cpp
         ${SRC}/USBHost/HostDriver/FlydigiApex4Wukong/FlydigiApex4Wukong.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/GameSirCyclone2.cpp
-        ${SRC}/USBHost/HostDriver/GameSirCyclone2/GameSirCyclone2Trace.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/Cyclone2SwitchWired.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/Cyclone2Ds4Wired.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/Cyclone2HidPassive.cpp
@@ -723,6 +743,10 @@ else()
     set(EXE_FILENAME "${EXE_FILENAME}-Multi")
 endif()
 
+if(OGXM_DIAG_BT_ONLY)
+    set(EXE_FILENAME "${EXE_FILENAME}-BTOnly")
+endif()
+
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})
 
 pico_add_extra_outputs(${FW_NAME})
@@ -732,3 +756,4 @@ add_custom_command(TARGET ${FW_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} "-DNM=${CMAKE_NM}" "-DELF=$<TARGET_FILE:${FW_NAME}>"
         "-DFLASH_BYTES=${OGXM_FLASH_BYTES}" -P "${CMAKE_CURRENT_LIST_DIR}/cmake/check_settings_flash.cmake"
     VERBATIM)
+

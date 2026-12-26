@@ -57,6 +57,11 @@ static std::atomic<bool> s_bt_any_connected_cached{false};
 static_assert((CONFIG_BLUEPAD32_MAX_DEVICES >= MAX_GAMEPADS),
               "Bluepad32 must allow at least as many BT devices as USB gamepad slots");
 
+// Diagnostic-only: one event per connection and processing stage, not per input.
+static bool s_diag_first_raw[CONFIG_BLUEPAD32_MAX_DEVICES]{};
+static bool s_diag_first_parsed[CONFIG_BLUEPAD32_MAX_DEVICES]{};
+static bool s_diag_first_forwarded[CONFIG_BLUEPAD32_MAX_DEVICES]{};
+
 namespace bluepad32 {
 
 #if defined(CONFIG_OGXM_DEBUG)
@@ -588,6 +593,9 @@ static void init(int argc, const char** arg_V) {
 }
 
 static void init_complete_cb(void) {
+    bd_addr_t local_addr;
+    gap_local_bd_addr(local_addr);
+    diag::event(to_ms_since_boot(get_absolute_time()), "Local BT MAC %s", bd_addr_to_str(local_addr));
     // Keep Bluepad32 defaults (inquiry=3, max=5, min=4 in 1.28s units).
     // Shorter inquiry (2) breaks discovery for 8BitDo SN30 Pro / Pro 2 in D-input /
     // Android modes — see uni_bt_defines.h. (#86)
@@ -637,6 +645,10 @@ static void device_connected_cb(uni_hid_device_t* device) {
         return;
     }
     const int bt_idx = uni_hid_device_get_idx_for_instance(device);
+    if (bt_idx >= 0 && bt_idx < CONFIG_BLUEPAD32_MAX_DEVICES) {
+        s_diag_first_raw[bt_idx] = s_diag_first_parsed[bt_idx] = s_diag_first_forwarded[bt_idx] = false;
+        diag::event(to_ms_since_boot(get_absolute_time()), "BT slot %d connected (before ready)", bt_idx);
+    }
 #if defined(CONFIG_OGXM_DEBUG)
     printf("\n[BT DEVICE CREATE]\nbt_index=%d\nname=%s\n", bt_idx,
            device->name[0] ? device->name : "(none)");
@@ -1296,6 +1308,10 @@ static void controller_data_cb(uni_hid_device_t* device, uni_controller_t* contr
 
     uni_gamepad_t *uni_gp = &controller->gamepad;
     const int bt_slot = uni_hid_device_get_idx_for_instance(device);
+    if (bt_slot >= 0 && bt_slot < CONFIG_BLUEPAD32_MAX_DEVICES && !s_diag_first_parsed[bt_slot]) {
+        s_diag_first_parsed[bt_slot] = true;
+        diag::event(to_ms_since_boot(get_absolute_time()), "BT slot %d first parsed gamepad report", bt_slot);
+    }
     if (bt_slot >= 0) {  // battery for the diagnostics (report timing: uni_diag_on_input_report)
         if (controller->battery != UNI_CONTROLLER_BATTERY_NOT_AVAILABLE)
             diag::slot_battery(static_cast<size_t>(bt_slot), controller->battery);
@@ -1575,6 +1591,10 @@ static void controller_data_cb(uni_hid_device_t* device, uni_controller_t* contr
     }
 
     gamepad->set_pad_in_from_bluetooth(gp_in);
+    if (bt_slot >= 0 && bt_slot < CONFIG_BLUEPAD32_MAX_DEVICES && !s_diag_first_forwarded[bt_slot]) {
+        s_diag_first_forwarded[bt_slot] = true;
+        diag::event(to_ms_since_boot(get_absolute_time()), "BT slot %d first OGX PadIn forwarded to pad %d", bt_slot, idx);
+    }
 
 #if defined(CONFIG_OGXM_DEBUG)
     if (flydigi_apex4_bt_parser_installed(device)) {
@@ -1796,8 +1816,12 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
 extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8_t* report, uint16_t len)
 {
     const int slot = uni_hid_device_get_idx_for_instance(d);
-    if (slot < 0 || !report || len == 0)
+    if (slot < 0 || slot >= CONFIG_BLUEPAD32_MAX_DEVICES || !report || len == 0)
         return;
+    if (!s_diag_first_raw[slot]) {
+        s_diag_first_raw[slot] = true;
+        diag::event(to_ms_since_boot(get_absolute_time()), "BT slot %d first raw HID report id 0x%02x len %u", slot, static_cast<unsigned>(report[0]), static_cast<unsigned>(len));
+    }
     /* Input timing per physical device (each half of a merged Joy-Con pair on its own); Switch
      * subcommand replies (0x21) are not input. */
     if (!(d->controller_type == CONTROLLER_TYPE_SwitchJoyConLeft || d->controller_type == CONTROLLER_TYPE_SwitchJoyConRight ||

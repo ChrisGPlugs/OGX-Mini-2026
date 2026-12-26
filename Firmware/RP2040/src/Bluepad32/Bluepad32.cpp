@@ -1840,12 +1840,16 @@ extern "C" void ogxm_hids_diag_cccd(uint16_t cid, uint16_t value_handle,
 }
 
 extern "C" void ogxm_le_security_diag(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
-    const char* label = stage == 0 ? "policy (0=JW)" :
+    const char* label = stage == 0 ? (status == 2 ? "11a legacy bond" : "policy (0=JW)") :
                         stage == 1 ? "Just Works" :
                         stage == 2 ? "pair start" :
                         stage == 3 ? "re-encrypt start" :
                         stage == 4 ? "re-encrypt done" :
-                        stage == 5 ? "pair done" : "encryption";
+                        stage == 5 ? "pair done" :
+                        stage == 6 ? "encryption" :
+                        stage == 7 ? "identity created" :
+                        stage == 8 ? "identity resolved" :
+                        stage == 9 ? "11a key mismatch" : "pair bonded";
     diag::event(to_ms_since_boot(get_absolute_time()), "SM %s h%04x rc=%02x detail=%02x",
                 label, static_cast<unsigned>(handle), static_cast<unsigned>(status),
                 static_cast<unsigned>(detail));

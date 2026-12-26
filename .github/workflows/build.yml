@@ -5,7 +5,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-PicoW, ChrisGPlugs-NeoPixel-Settings-v1]
+    branches: [ChrisGPlugs-NeoPixel-PicoW, ChrisGPlugs-NeoPixel-Settings-v1, ChrisGPlugs-NeoPixel-Settings-TimerDiag]
   pull_request:
     branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:
@@ -69,6 +69,11 @@ jobs:
           /tmp/settings_format_test
           bash Firmware/RP2040/tests/settings_flash_mock.sh
 
+      - name: Test task timer deadlines
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/task_timing_test.cpp -o /tmp/task_timing_test
+          /tmp/task_timing_test
+
       - name: Test RGB settings and protocol
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror -I Firmware/RP2040/src \
@@ -105,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]') }}
+        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || (github.ref_name == 'ChrisGPlugs-NeoPixel-Settings-TimerDiag' && '["PI_PICOW","PI_PICO2W"]' || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]')) }}
 
     steps:
       - name: Checkout

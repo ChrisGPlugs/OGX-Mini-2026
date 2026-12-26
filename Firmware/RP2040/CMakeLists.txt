@@ -745,6 +745,9 @@ endif()
 
 if(OGXM_DIAG_BT_ONLY)
     set(EXE_FILENAME "${EXE_FILENAME}-BTOnly")
+    if(OGXM_BOARD STREQUAL "PI_PICO2W")
+        set(EXE_FILENAME "${EXE_FILENAME}-150MHz")
+    endif()
 endif()
 
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})

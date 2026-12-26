@@ -21,6 +21,7 @@
 #include "USBHost/GPIOHost/GPIOHost.h"
 #include "UserSettings/UserSettings.h"
 #include "Diagnostics/DiagnosticsBoard.h"
+#include "Diagnostics/Diagnostics.h"
 #include "Board/Config.h"
 #include "Board/board_api.h"
 #include "Board/board_api_private/board_api_private.h"
@@ -488,6 +489,9 @@ void pico_w::initialize() {
 
 void pico_w::run() {
     OGXM_LOG("PicoW run: start\n");
+#if defined(CONFIG_OGXM_DIAG_BT_ONLY)
+    diag::event(to_ms_since_boot(get_absolute_time()), "BT-only diagnostic: PIO USB host disabled");
+#endif
     multicore_reset_core1();
 
     UserSettings& user_settings = UserSettings::get_instance();

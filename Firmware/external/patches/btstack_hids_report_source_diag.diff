@@ -110,12 +110,3 @@ diff --git a/src/ble/gatt-service/hids_host.c b/src/ble/gatt-service/hids_host.c
                          client->state = HIDS_HOST_STATE_CONNECTED;
  
                          // emit empty report to signal done
-@@ -1698,7 +1740,7 @@
-     client->value = value;
- 
-     client->state = HIDS_HOST_W2_WRITE_VALUE_OF_CHARACTERISTIC_WITHOUT_RESPONSE;
--    hids_host_request_to_send_write_without_response(client);
-+    hids_host_request_to_send_next_query(client);
-     return ERROR_CODE_SUCCESS;
- }
- 

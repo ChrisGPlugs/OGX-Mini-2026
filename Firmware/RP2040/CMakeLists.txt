@@ -372,6 +372,13 @@ if(OGXM_DIAG_BT_ONLY)
     message(STATUS "BT-only diagnostic: USB host disabled; native USB device retained.")
 endif()
 
+# Cyclone2Trace also owns the shared Bluetooth/XInput face-map state.
+if(EN_USB_HOST OR EN_BLUETOOTH)
+    list(APPEND SOURCES_BOARD
+        ${SRC}/USBHost/HostDriver/GameSirCyclone2/GameSirCyclone2Trace.cpp
+    )
+endif()
+
 if(EN_USB_HOST)
     message(STATUS "USB host enabled.")
     add_compile_definitions(CONFIG_EN_USB_HOST=1)
@@ -390,7 +397,6 @@ if(EN_USB_HOST)
         ${SRC}/USBHost/HostDriver/HIDGeneric/HIDGeneric.cpp
         ${SRC}/USBHost/HostDriver/FlydigiApex4Wukong/FlydigiApex4Wukong.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/GameSirCyclone2.cpp
-        ${SRC}/USBHost/HostDriver/GameSirCyclone2/GameSirCyclone2Trace.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/Cyclone2SwitchWired.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/Cyclone2Ds4Wired.cpp
         ${SRC}/USBHost/HostDriver/GameSirCyclone2/Cyclone2HidPassive.cpp

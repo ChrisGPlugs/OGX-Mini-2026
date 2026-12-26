@@ -5,7 +5,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-PicoW, ChrisGPlugs-NeoPixel-Settings-v1]
+    branches: [ChrisGPlugs-NeoPixel-BTDiag-ReportMapOnly]
   pull_request:
     branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:
@@ -13,7 +13,7 @@ on:
       board:
         description: 'Select board to build'
         required: true
-        default: 'PI_PICOW'
+        default: 'PI_PICO2W'
         type: choice
         options:
           - ALL
@@ -105,7 +105,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]') }}
+        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || '["PI_PICO2W"]') }}
 
     steps:
       - name: Checkout

@@ -1793,6 +1793,12 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
 } // namespace bluepad32
 
 /* Bluepad32 diagnostics hooks (patches/bluepad32_diagnostics_hooks.diff). */
+extern "C" void ogxm_hid_map_diag(uint16_t id, uint8_t stage, uint8_t status, uint16_t len) {
+    const char* label = stage == 0 ? "live read" : stage == 1 ? "ready" : "service fail";
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID map %s id=%04x rc=%02x len=%u",
+                label, static_cast<unsigned>(id), static_cast<unsigned>(status), static_cast<unsigned>(len));
+}
+
 extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8_t* report, uint16_t len)
 {
     const int slot = uni_hid_device_get_idx_for_instance(d);

@@ -61,6 +61,9 @@ static_assert((CONFIG_BLUEPAD32_MAX_DEVICES >= MAX_GAMEPADS),
 static bool s_diag_first_raw[CONFIG_BLUEPAD32_MAX_DEVICES]{};
 static bool s_diag_first_parsed[CONFIG_BLUEPAD32_MAX_DEVICES]{};
 static bool s_diag_first_forwarded[CONFIG_BLUEPAD32_MAX_DEVICES]{};
+static uint16_t s_diag_get_count[CONFIG_BLUEPAD32_MAX_DEVICES]{};
+static bool s_diag_notify_seen[CONFIG_BLUEPAD32_MAX_DEVICES]{};
+extern "C" uint8_t ogxm_hids_report_source(void);
 
 namespace bluepad32 {
 
@@ -647,6 +650,8 @@ static void device_connected_cb(uni_hid_device_t* device) {
     const int bt_idx = uni_hid_device_get_idx_for_instance(device);
     if (bt_idx >= 0 && bt_idx < CONFIG_BLUEPAD32_MAX_DEVICES) {
         s_diag_first_raw[bt_idx] = s_diag_first_parsed[bt_idx] = s_diag_first_forwarded[bt_idx] = false;
+        s_diag_get_count[bt_idx] = 0;
+        s_diag_notify_seen[bt_idx] = false;
         diag::event(to_ms_since_boot(get_absolute_time()), "BT slot %d connected (before ready)", bt_idx);
     }
 #if defined(CONFIG_OGXM_DEBUG)
@@ -1812,6 +1817,25 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
 
 } // namespace bluepad32
 
+/* Diagnostic hooks from the pinned BTstack and Bluepad32 patches. */
+extern "C" void ogxm_hids_diag_cccd(uint16_t cid, uint16_t value_handle,
+                                    uint8_t report_id, uint8_t stage, uint8_t status) {
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID CCCD %s cid %u id %u handle %04x rc=%02x",
+                stage == 0 ? "request" : "complete", static_cast<unsigned>(cid),
+                static_cast<unsigned>(report_id), static_cast<unsigned>(value_handle),
+                static_cast<unsigned>(status));
+}
+
+extern "C" void ogxm_xbox_poll_diag(uint16_t cid, uint16_t attempt, uint8_t status) {
+    if (attempt > 150) {
+        diag::event(to_ms_since_boot(get_absolute_time()), "Xbox GET poll reached 150 attempt limit cid %u",
+                    static_cast<unsigned>(cid));
+    } else {
+        diag::event(to_ms_since_boot(get_absolute_time()), "Xbox GET poll try %u cid %u rc=%02x",
+                    static_cast<unsigned>(attempt), static_cast<unsigned>(cid), static_cast<unsigned>(status));
+    }
+}
+
 /* Bluepad32 diagnostics hooks (patches/bluepad32_diagnostics_hooks.diff). */
 extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8_t* report, uint16_t len)
 {
@@ -1821,6 +1845,18 @@ extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8
     if (!s_diag_first_raw[slot]) {
         s_diag_first_raw[slot] = true;
         diag::event(to_ms_since_boot(get_absolute_time()), "BT slot %d first raw HID report id 0x%02x len %u", slot, static_cast<unsigned>(report[0]), static_cast<unsigned>(len));
+    }
+    if (d->vendor_id == 0x045e && d->product_id == 0x0b20) {
+        const uint8_t origin = ogxm_hids_report_source();
+        if (origin == 1) {
+            const unsigned count = ++s_diag_get_count[slot];
+            if (count == 1 || count == 10 || count % 25 == 0)
+                diag::event(to_ms_since_boot(get_absolute_time()), "Xbox solicited GET report #%u id %02x",
+                            count, static_cast<unsigned>(report[0]));
+        } else if (origin == 2 && report[0] == 0x01 && !s_diag_notify_seen[slot]) {
+            s_diag_notify_seen[slot] = true;
+            diag::event(to_ms_since_boot(get_absolute_time()), "Xbox first unsolicited INPUT notification id 01");
+        }
     }
     /* Input timing per physical device (each half of a merged Joy-Con pair on its own); Switch
      * subcommand replies (0x21) are not input. */

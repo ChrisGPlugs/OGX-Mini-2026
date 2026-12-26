@@ -1858,7 +1858,7 @@ extern "C" void ogxm_early_le_diag(uint16_t handle, uint8_t stage, int status, u
     const char* label = stage == 0 ? "request" :
                         stage == 1 ? "confirmed" :
                         stage == 2 ? "timeout" : "update event";
-    diag::event(to_ms_since_boot(get_absolute_time()), "Early LE %s h%04x rc=%d iv=%u",
+    diag::event(to_ms_since_boot(get_absolute_time()), "Early HCI %s h%04x rc=%d iv=%u",
                 label, static_cast<unsigned>(handle), status, static_cast<unsigned>(interval));
 }
 extern "C" void ogxm_xbox_init_diag(uint16_t cid, uint8_t stage, uint8_t status) {

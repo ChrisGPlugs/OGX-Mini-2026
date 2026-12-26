@@ -1,4 +1,5 @@
 #include "TaskQueue/TaskQueue.h"
+#include "TaskQueue/TaskTiming.h"
 
 TaskQueue::TaskQueue(CoreNum core_num)
 {
@@ -35,8 +36,8 @@ bool TaskQueue::queue_delayed_task(uint32_t task_id, uint32_t delay_ms, bool rep
 
     hw_set_bits(&timer_hw->inte, 1u << alarm_num_);
 
-    //Might come back to this, there is overflow potential
-    uint64_t target_time = timer_hw->timerawl + static_cast<uint64_t>(delay_ms) * 1000;
+    // Use the same full-width clock for creating and checking deadlines.
+    uint64_t target_time = task_timing::after_ms(get_time_64_us(), delay_ms);
 
     for (auto& task : task_queue_delayed_) 
     {
@@ -47,15 +48,7 @@ bool TaskQueue::queue_delayed_task(uint32_t task_id, uint32_t delay_ms, bool rep
             task.function = function;
             task.task_id = task_id;
 
-            auto it = std::min_element(task_queue_delayed_.begin(), task_queue_delayed_.end(), [](const DelayedTask& a, const DelayedTask& b) 
-            {
-                return a.function && (!b.function || a.target_time < b.target_time);
-            });
-
-            if (it != task_queue_delayed_.end() && it->function) 
-            {
-                timer_hw->alarm[alarm_num_] = static_cast<uint32_t>(it->target_time);
-            }
+            arm_next_target_unsafe();
 
             spin_unlock(spinlock_delayed_, irq_state);
             return true;
@@ -90,11 +83,7 @@ void TaskQueue::cancel_delayed_task(uint32_t task_id)
 
     hw_set_bits(&timer_hw->inte, 1u << alarm_num_);
 
-    int64_t next_target_time = get_next_target_time_unsafe(task_queue_delayed_);
-    if (next_target_time >= 0) 
-    {
-        timer_hw->alarm[alarm_num_] = static_cast<uint32_t>(next_target_time);
-    }
+    arm_next_target_unsafe();
     
     spin_unlock(spinlock_delayed_, irq_state);
 }
@@ -140,25 +129,40 @@ void TaskQueue::process_tasks()
 
 uint64_t TaskQueue::get_time_64_us()
 {
-    static spin_lock_t* spinlock_time_ = nullptr;
-    if (!spinlock_time_)
+    // SDK's high-low-high read is race-safe even across timer rollover.
+    return timer_time_us_64(timer_hw);
+}
+
+void TaskQueue::arm_next_target_unsafe()
+{
+    const uint32_t mask = 1u << alarm_num_;
+    // W1C: disarm any superseded one-shot and acknowledge stale requests.
+    timer_hw->armed = mask;
+    timer_hw->intr = mask;
+    hw_clear_bits(&timer_hw->intf, mask);
+    if (suspended_) return;
+    const int64_t next = get_next_target_time_unsafe(task_queue_delayed_);
+    if (next < 0) return;
+
+    const uint64_t now = get_time_64_us();
+    const uint64_t deadline = task_timing::alarm_deadline(static_cast<uint64_t>(next), now);
+    timer_hw->alarm[alarm_num_] = static_cast<uint32_t>(deadline);
+
+    // If the target passed while programming the compare register, explicitly
+    // request the IRQ. Otherwise a missed low-word match can wait a full wrap.
+    if (get_time_64_us() >= deadline)
     {
-        int spinlock_time_num = spin_lock_claim_unused(true);
-        spinlock_time_ = spin_lock_instance(static_cast<uint>(spinlock_time_num));
+        timer_hw->armed = mask;
+        hw_set_bits(&timer_hw->intf, mask);
     }
-    uint32_t irq_state = spin_lock_blocking(spinlock_time_);
-    uint32_t lo = timer_hw->timelr;
-    uint32_t hi = timer_hw->timehr;
-    spin_unlock(spinlock_time_, irq_state);
-    return ((uint64_t) hi << 32u) | lo;;
 }
 
 void TaskQueue::timer_irq_handler()
 {
-    hw_clear_bits(&timer_hw->intr, 1u << alarm_num_);
-
-    uint64_t now = get_time_64_us();
     uint32_t irq_state = spin_lock_blocking(spinlock_delayed_);
+    timer_hw->intr = 1u << alarm_num_;
+    hw_clear_bits(&timer_hw->intf, 1u << alarm_num_);
+    const uint64_t now = get_time_64_us();
     if (suspended_)
     {
         spin_unlock(spinlock_delayed_, irq_state);
@@ -172,7 +176,8 @@ void TaskQueue::timer_irq_handler()
             auto function = task.function;
             if (task.interval_ms) 
             {
-                task.target_time += (task.interval_ms * 1000);
+                // Coalesce missed periods rather than rearming an elapsed deadline.
+                task.target_time = task_timing::next_repeating(task.target_time, now, task.interval_ms);
             } 
             else 
             {
@@ -186,11 +191,7 @@ void TaskQueue::timer_irq_handler()
         }
     }
 
-    int64_t next_target_time = get_next_target_time_unsafe(task_queue_delayed_);
-    if (next_target_time >= 0) 
-    {
-        timer_hw->alarm[alarm_num_] = static_cast<uint32_t>(next_target_time);
-    }
+    arm_next_target_unsafe();
 
     spin_unlock(spinlock_delayed_, irq_state);
 }
@@ -219,9 +220,9 @@ void TaskQueue::suspend_delayed()
         spin_unlock(spinlock_delayed_, irq_state);
         return;
     }
-    hw_clear_bits(&timer_hw->intr, 1u << alarm_num_);
     suspended_time_ = get_time_64_us();
     suspended_ = true;
+    arm_next_target_unsafe();
     spin_unlock(spinlock_delayed_, irq_state);
 }
 
@@ -244,11 +245,7 @@ void TaskQueue::resume_delayed()
             task.target_time = std::max(task.target_time + elapsed_time, now + 10);
         }
     }
-    int64_t next_target_time = get_next_target_time_unsafe(task_queue_delayed_);
-    if (next_target_time >= 0) 
-    {
-        timer_hw->alarm[alarm_num_] = static_cast<uint32_t>(next_target_time);
-    }
     suspended_ = false;
+    arm_next_target_unsafe();
     spin_unlock(spinlock_delayed_, irq_state);
 }

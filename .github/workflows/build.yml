@@ -5,7 +5,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-BTDiag-ReportMapOnly]
+    branches: [ChrisGPlugs-NeoPixel-BTDiag-ReportMapTimer]
   pull_request:
     branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:
@@ -68,6 +68,11 @@ jobs:
           g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/settings_format_test.cpp -o /tmp/settings_format_test
           /tmp/settings_format_test
           bash Firmware/RP2040/tests/settings_flash_mock.sh
+
+      - name: Test task timer deadlines
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/task_timing_test.cpp -o /tmp/task_timing_test
+          /tmp/task_timing_test
 
       - name: Test RGB settings and protocol
         run: |

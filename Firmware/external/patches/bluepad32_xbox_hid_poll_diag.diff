@@ -1,40 +1,16 @@
-diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/bt/uni_bt_le.c
---- a/src/components/bluepad32/bt/uni_bt_le.c
-+++ b/src/components/bluepad32/bt/uni_bt_le.c
-@@ -67,6 +67,9 @@
- 
- #include "sdkconfig.h"
- 
-+/* Synchronous report provenance from the diagnostic BTstack patch. */
-+extern uint8_t ogxm_hids_report_source(void);
-+
- #include "bt/uni_bt_bredr.h"
- #include "bt/uni_bt_conn.h"
- #include "bt/uni_bt_defines.h"
-@@ -341,8 +344,16 @@
-     report_data = gattservice_subevent_hid_report_get_report(packet);
-     report_len = gattservice_subevent_hid_report_get_report_len(packet);
- 
--    if (uni_hid_parser_xboxone_is_ble_hids(device) && report_len > 0)
--        uni_hid_parser_xboxone_ble_on_input(device);
-+    if (uni_hid_parser_xboxone_is_ble_hids(device) && report_len > 0) {
-+#if defined(CONFIG_OGXM_BOARD_PI_PICO2W)
-+        /* A GET_REPORT response is not proof of an active notification stream.
-+         * For the diagnostic 045e:0b20 controller, retain the bounded polling
-+         * until a genuine INPUT notification (report ID 1) is delivered. */
-+        if (device->vendor_id != 0x045e || device->product_id != 0x0b20 ||
-+            (ogxm_hids_report_source() == 2 && report_data[0] == 0x01))
-+#endif
-+            uni_hid_parser_xboxone_ble_on_input(device);
-+    }
- 
-     uni_hid_parse_input_report(device, report_data, report_len);
-     uni_hid_device_process_controller(device);
 diff --git a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c b/src/components/bluepad32/parser/uni_hid_parser_xboxone.c
 --- a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c
 +++ b/src/components/bluepad32/parser/uni_hid_parser_xboxone.c
-@@ -27,6 +27,9 @@
+@@ -25,8 +25,17 @@
+ #define XBOX_BLE_POLL_MAX 150
+ 
  static uint8_t s_xbox_ble_poll_active[CONFIG_BLUEPAD32_MAX_DEVICES];
++static uint8_t s_xbox_ble_initialised[CONFIG_BLUEPAD32_MAX_DEVICES];
++extern uint8_t ogxm_hids_report_source(void);
++extern uint8_t ogxm_hids_report_id(void);
++__attribute__((weak)) void ogxm_xbox_init_diag(uint16_t cid, uint8_t stage, uint8_t status) {
++    (void)cid; (void)stage; (void)status;
++}
  static uint16_t s_xbox_ble_poll_attempts[CONFIG_BLUEPAD32_MAX_DEVICES];
  static btstack_timer_source_t s_xbox_ble_poll_timers[CONFIG_BLUEPAD32_MAX_DEVICES];
 +__attribute__((weak)) void ogxm_xbox_poll_diag(uint16_t cid, uint16_t attempt, uint8_t status) {
@@ -43,7 +19,7 @@ diff --git a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c b/src/comp
  
  static void xbox_ble_poll_callback(btstack_timer_source_t* ts) {
      uni_hid_device_t* d = (uni_hid_device_t*)ts->context;
-@@ -37,12 +40,17 @@
+@@ -37,12 +46,17 @@
          return;
  
      if (++s_xbox_ble_poll_attempts[idx] > XBOX_BLE_POLL_MAX) {
@@ -62,3 +38,46 @@ diff --git a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c b/src/comp
      if (status != ERROR_CODE_SUCCESS) {
          /* 0x0c = COMMAND_DISALLOWED — HIDS client busy / stuck (often bad Control Point queue). */
          if ((s_xbox_ble_poll_attempts[idx] <= 5u) || (s_xbox_ble_poll_attempts[idx] % 25u) == 0u)
+@@ -619,7 +633,10 @@
+     if (idx < 0 || !uni_hid_parser_xboxone_is_ble_hids(d))
+         return;
+ 
++    s_xbox_ble_initialised[idx] = 0;
+     status = hids_host_send_exit_suspend(d->hids_cid, 0);
++    if (d->vendor_id == 0x045e && d->product_id == 0x0b20)
++        ogxm_xbox_init_diag(d->hids_cid, 0, status);
+     logi("Xbox BLE: exit suspend status=%#x\n", status);
+ 
+     s_xbox_ble_poll_active[idx] = 1;
+@@ -635,8 +652,20 @@
+     int idx = uni_hid_device_get_idx_for_instance(d);
+     if (idx < 0 || !s_xbox_ble_poll_active[idx])
+         return;
+-    logi("Xbox BLE: first input report — poll stopped, start keepalive\n");
+-    uni_hid_parser_xboxone_ble_teardown(d);
++    const bool target = d->vendor_id == 0x045e && d->product_id == 0x0b20;
++    const uint8_t source = ogxm_hids_report_source();
++    // For the comparison, keep polling on both boards until a notification,
++    // but run the original first-input initialisation exactly once.
++    if (!target || (source == 2 && ogxm_hids_report_id() == 1)) {
++        uni_hid_parser_xboxone_ble_teardown(d);
++        if (target)
++            ogxm_xbox_init_diag(d->hids_cid, 3, source);
++    }
++    if (s_xbox_ble_initialised[idx])
++        return;
++    s_xbox_ble_initialised[idx] = 1;
++    if (target)
++        ogxm_xbox_init_diag(d->hids_cid, 1, source);
+     gap_request_connection_parameter_update(d->conn.handle, 7, 9, 0, 600);
+     uni_hid_parser_xboxone_ble_keepalive(d);
+ }
+@@ -672,6 +701,8 @@
+ 
+     uint8_t status = hids_host_send_write_report(d->hids_cid, XBOX_RUMBLE_REPORT_ID, HID_REPORT_TYPE_OUTPUT,
+                                                  &ff.enable_actuators, sizeof(ff) - 2);
++    if (d->vendor_id == 0x045e && d->product_id == 0x0b20)
++        ogxm_xbox_init_diag(d->hids_cid, 2, status);
+     if (status != ERROR_CODE_SUCCESS && status != ERROR_CODE_COMMAND_DISALLOWED) {
+         logd("Xbox BLE keepalive write status=%#x\n", status);
+     }

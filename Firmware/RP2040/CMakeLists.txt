@@ -747,6 +747,8 @@ if(OGXM_DIAG_BT_ONLY)
     set(EXE_FILENAME "${EXE_FILENAME}-BTOnly")
 endif()
 
+set(EXE_FILENAME "${EXE_FILENAME}-Teardown")
+
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})
 
 pico_add_extra_outputs(${FW_NAME})

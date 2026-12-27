@@ -5,7 +5,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-BTDiag-ReportMapTimer-BTOnly]
+    branches: [ChrisGPlugs-NeoPixel-BTDiag-ReportMapTimer-BTOnly-Teardown]
   pull_request:
     branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:

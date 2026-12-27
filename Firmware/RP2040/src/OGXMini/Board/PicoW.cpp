@@ -491,6 +491,7 @@ void pico_w::run() {
     OGXM_LOG("PicoW run: start\n");
 #if defined(CONFIG_OGXM_DIAG_BT_ONLY)
     diag::event(to_ms_since_boot(get_absolute_time()), "BT-only diagnostic: PIO USB host disabled");
+    diag::event(to_ms_since_boot(get_absolute_time()), "Diagnostic: Bluepad32 timer teardown enabled");
 #endif
     multicore_reset_core1();
 

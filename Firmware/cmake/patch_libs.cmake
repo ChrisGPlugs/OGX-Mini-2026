@@ -203,6 +203,12 @@ function(apply_lib_patches EXTERNAL_DIR)
     ogxm_apply_patch_series("Bluepad32 Xbox live Report Map" "${BLUEPAD32_PATH}"
         "${EXTERNAL_DIR}/patches/bluepad32_xbox_live_report_map.diff")
 
+    # Timer teardown backport from felipearmat/OGX-Mini-improved (baebeee):
+    # https://github.com/felipearmat/OGX-Mini-improved/commit/baebeee83a7d08ee9462f239e9dd45b125fee30e
+    # Remove every run-loop timer embedded in a controller before its memory is wiped.
+    ogxm_apply_patch_series("Bluepad32 timer teardown" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_timer_teardown.diff")
+
     # Pico SDK 2.1.x still lists BTstack's old hids_client.c; Bluepad32's BTstack
     # v1.8 renamed it to hids_host.c. Patch the SDK cmake when using that tree.
     set(PICO_SDK_HIDS_PATCH "${EXTERNAL_DIR}/patches/pico_sdk_hids_host.diff")

@@ -1,10 +1,10 @@
 name: Build and Release
 
-# Pico W and Pico 2 W Bluetooth diagnostic: normal output modes and combos, PIO USB host disabled.
+# Pico W and Pico 2 W regression diagnostic: normal output modes and PIO USB host enabled.
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-BTDiag-FeedbackTryLock-Both-FullModes-LETrace-EarlyParams-HCI-LegacyBond]
+    branches: [ChrisGPlugs-NeoPixel-BTDiag-FeedbackTryLock-Both-FullHost-LETrace-EarlyParams-HCI-LegacyBond]
   workflow_dispatch:
 
 permissions:
@@ -169,7 +169,7 @@ jobs:
               -DPICO_SDK_PATH='${{ github.workspace }}/Firmware/external/pico-sdk' \
               -DCMAKE_BUILD_TYPE=Release \
               -DOGXM_BOARD=${{ matrix.board }} \
-              -DOGXM_DIAG_BT_ONLY=${{ (matrix.board == 'PI_PICOW' || matrix.board == 'PI_PICO2W') && 'ON' || 'OFF' }} \
+              -DOGXM_DIAG_BT_ONLY=OFF \
               -DOGXM_FIXED_DRIVER= \
               -DOGXM_FIXED_DRIVER_ALLOW_COMBOS=OFF \
               -DMAX_GAMEPADS=1 &&

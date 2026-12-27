@@ -1771,6 +1771,10 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
                         diag::le_parameters(h, iv, lat, to);
                         diag::event(now, "LE updated 0x%04x: interval %u.%02u ms, latency %u, timeout %u ms", h,
                                     iv * 125 / 100, iv * 125 % 100, lat, to * 10);
+                    } else {
+                        diag::event(now, "LE update fail h=%04x rc=%02x",
+                                    hci_subevent_le_connection_update_complete_get_connection_handle(packet),
+                                    hci_subevent_le_connection_update_complete_get_status(packet));
                     }
                     break;
                 default:
@@ -1806,6 +1810,66 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
 }
 
 } // namespace bluepad32
+
+/* LE trace: sample recurring writes, never log keys, addresses or report contents. */
+namespace {
+struct TraceRate {
+    uint16_t cid = 0;
+    uint32_t count = 0;
+    int last = -999;
+};
+bool trace_sample(TraceRate& t, uint16_t cid, int status) {
+    if (t.cid != cid) {
+        t = {};
+        t.cid = cid;
+    }
+    ++t.count;
+    const bool changed = t.last != status;
+    t.last = status;
+    return t.count <= 2 || (changed && t.count <= 16) ||
+           (t.count & (t.count - 1u)) == 0;
+}
+}
+extern "C" void ogxm_trace_le_security(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
+    static const char* const names[] = {"?", "just works", "pair start", "reencrypt start", "reencrypt done", "pair done", "encrypted"};
+    if (stage >= sizeof(names) / sizeof(names[0])) return;
+    diag::event(to_ms_since_boot(get_absolute_time()), "LE %s h=%04x rc=%02x detail=%02x",
+                names[stage], unsigned(handle), unsigned(status), unsigned(detail));
+}
+extern "C" void ogxm_trace_xbox_command(uint16_t id, uint8_t stage, int status, uint16_t count) {
+    const auto now = to_ms_since_boot(get_absolute_time());
+    static TraceRate keepalive;
+    switch (stage) {
+        case 0: diag::event(now, "Xbox GET cid=%u try=%u rc=%02x", unsigned(id), unsigned(count), unsigned(status)); break;
+        case 1: diag::event(now, "Xbox exit suspend cid=%u rc=%02x", unsigned(id), unsigned(status)); break;
+        case 2: diag::event(now, "Xbox interval req h=%04x rc=%d (7-9/0/600)", unsigned(id), status); break;
+        case 3:
+            if (trace_sample(keepalive, id, status))
+                diag::event(now, "Xbox keepalive cid=%u rc=%02x n=%lu", unsigned(id), unsigned(status), static_cast<unsigned long>(keepalive.count));
+            break;
+    }
+}
+extern "C" void ogxm_trace_hids_cccd(uint16_t cid, uint16_t handle, uint8_t id, uint8_t stage, uint8_t status) {
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID CCCD %s cid=%u id=%02x h=%04x rc=%02x",
+                stage == 0 ? "req" : "ATT", unsigned(cid), unsigned(id), unsigned(handle), unsigned(status));
+}
+extern "C" void ogxm_trace_hids_input(uint16_t cid, uint8_t id, uint8_t source, uint16_t len) {
+    static uint16_t last_cid[3] = {};
+    static bool seen[3] = {};
+    if (source != 1 && source != 2) return;
+    if (seen[source] && last_cid[source] == cid) return;
+    seen[source] = true;
+    last_cid[source] = cid;
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID first %s cid=%u id=%02x len=%u",
+                source == 1 ? "GET" : "notify", unsigned(cid), unsigned(id), unsigned(len));
+}
+extern "C" void ogxm_trace_hids_write(uint16_t cid, uint8_t id, uint8_t stage, uint8_t status) {
+    static TraceRate rates[4];
+    static const char* const names[] = {"api", "send", "ATT", "ctrl"};
+    if (stage >= 4 || !trace_sample(rates[stage], cid, status)) return;
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID write %s cid=%u id=%02x rc=%02x n=%lu",
+                names[stage], unsigned(cid), unsigned(id), unsigned(status), static_cast<unsigned long>(rates[stage].count));
+}
 
 /* Bluepad32 diagnostics hooks (patches/bluepad32_diagnostics_hooks.diff). */
 extern "C" void ogxm_hid_map_diag(uint16_t id, uint8_t stage, uint8_t status, uint16_t len) {

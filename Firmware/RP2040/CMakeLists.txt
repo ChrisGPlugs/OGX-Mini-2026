@@ -747,7 +747,7 @@ if(OGXM_DIAG_BT_ONLY)
     set(EXE_FILENAME "${EXE_FILENAME}-BTOnly")
 endif()
 
-set(EXE_FILENAME "${EXE_FILENAME}-Teardown-FeedbackTryLock")
+set(EXE_FILENAME "${EXE_FILENAME}-Teardown-FeedbackTryLock-LETrace")
 
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})
 

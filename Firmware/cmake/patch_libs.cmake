@@ -132,6 +132,10 @@ function(apply_lib_patches EXTERNAL_DIR)
         endif ()
     endif ()
 
+    # Diagnostic only: HIDS transaction trace.
+    ogxm_apply_patch_series("BTstack HIDS trace" "${BTSTACK_PATH}"
+        "${EXTERNAL_DIR}/patches/btstack_hids_trace.diff")
+
     set(BLUEPAD32_PATCH "${EXTERNAL_DIR}/patches/bluepad32_uni.diff")
     set(BLUEPAD32_PATH "${EXTERNAL_DIR}/bluepad32")
 
@@ -208,6 +212,10 @@ function(apply_lib_patches EXTERNAL_DIR)
     # Remove every run-loop timer embedded in a controller before its memory is wiped.
     ogxm_apply_patch_series("Bluepad32 timer teardown" "${BLUEPAD32_PATH}"
         "${EXTERNAL_DIR}/patches/bluepad32_timer_teardown.diff")
+
+    # Diagnostic only: LE security and existing Xbox command outcomes.
+    ogxm_apply_patch_series("Bluepad32 LE trace" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_le_trace.diff")
 
     # Pico SDK 2.1.x still lists BTstack's old hids_client.c; Bluepad32's BTstack
     # v1.8 renamed it to hids_host.c. Patch the SDK cmake when using that tree.

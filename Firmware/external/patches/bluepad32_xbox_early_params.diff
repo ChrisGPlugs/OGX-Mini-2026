@@ -88,7 +88,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
 +            s_early_le_ticks = 0;
 +            s_early_le_confirmed = false;
 +            uni_hid_device_kick_connection_timeout(device);
-+            const int rc = gap_request_connection_parameter_update(handle, 6, 6, 0, 300);
++            const int rc = gap_update_connection_parameters(handle, 6, 6, 0, 300);
 +            ogxm_trace_early_params(handle, 0, rc, gap_le_connection_interval(handle));
 +            if (rc == ERROR_CODE_SUCCESS) {
 +                s_early_le_timer.process = early_le_timer_cb;

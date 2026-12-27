@@ -217,6 +217,10 @@ function(apply_lib_patches EXTERNAL_DIR)
     ogxm_apply_patch_series("Bluepad32 LE trace" "${BLUEPAD32_PATH}"
         "${EXTERNAL_DIR}/patches/bluepad32_le_trace.diff")
 
+    # Pico W diagnostic: early parameters, independent of pairing and the LE trace.
+    ogxm_apply_patch_series("Bluepad32 Xbox early parameters" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_xbox_early_params.diff")
+
     # Pico SDK 2.1.x still lists BTstack's old hids_client.c; Bluepad32's BTstack
     # v1.8 renamed it to hids_host.c. Patch the SDK cmake when using that tree.
     set(PICO_SDK_HIDS_PATCH "${EXTERNAL_DIR}/patches/pico_sdk_hids_host.diff")

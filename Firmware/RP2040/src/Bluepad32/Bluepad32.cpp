@@ -1830,6 +1830,12 @@ bool trace_sample(TraceRate& t, uint16_t cid, int status) {
            (t.count & (t.count - 1u)) == 0;
 }
 }
+extern "C" void ogxm_trace_early_params(uint16_t handle, uint8_t stage, int status, uint16_t interval) {
+    static const char* const names[] = {"request", "confirmed", "wait timeout", "update event"};
+    if (stage >= sizeof(names) / sizeof(names[0])) return;
+    diag::event(to_ms_since_boot(get_absolute_time()), "Early LE %s h=%04x rc=%d iv=%u",
+                names[stage], unsigned(handle), status, unsigned(interval));
+}
 extern "C" void ogxm_trace_le_security(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
     static const char* const names[] = {"?", "just works", "pair start", "reencrypt start", "reencrypt done", "pair done", "encrypted"};
     if (stage >= sizeof(names) / sizeof(names[0])) return;

@@ -4,7 +4,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-BTDiag-FeedbackTryLock-PicoW-WebApp-LETrace]
+    branches: [ChrisGPlugs-NeoPixel-BTDiag-FeedbackTryLock-PicoW-WebApp-LETrace-EarlyParams]
   workflow_dispatch:
 
 permissions:

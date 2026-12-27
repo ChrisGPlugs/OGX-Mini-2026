@@ -311,6 +311,22 @@ public:
         return l;
     }
 
+    // BT core: take one coherent feedback snapshot without waiting for Core0.
+    // A busy mutex leaves both the peak and pending lightbar unchanged for the next tick.
+    inline bool try_take_feedback(PadOut& out, Lightbar& lightbar)
+    {
+        if (!mutex_try_enter(&pad_out_mutex_, nullptr))
+            return false;
+        out = pad_out_;
+        if (peak_out_.rumble_l > out.rumble_l) out.rumble_l = peak_out_.rumble_l;
+        if (peak_out_.rumble_r > out.rumble_r) out.rumble_r = peak_out_.rumble_r;
+        peak_out_ = pad_out_;
+        new_pad_out_.store(false);
+        lightbar = host_lightbar_;
+        mutex_exit(&pad_out_mutex_);
+        return true;
+    }
+
     inline ChatpadIn get_chatpad_in()
     {
         mutex_enter_blocking(&chatpad_in_mutex_);

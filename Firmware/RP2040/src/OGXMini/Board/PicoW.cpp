@@ -492,6 +492,7 @@ void pico_w::run() {
 #if defined(CONFIG_OGXM_DIAG_BT_ONLY)
     diag::event(to_ms_since_boot(get_absolute_time()), "BT-only diagnostic: PIO USB host disabled");
     diag::event(to_ms_since_boot(get_absolute_time()), "Diagnostic: Bluepad32 timer teardown enabled");
+    diag::event(to_ms_since_boot(get_absolute_time()), "Diagnostic: BT feedback try-lock enabled");
 #endif
     multicore_reset_core1();
 

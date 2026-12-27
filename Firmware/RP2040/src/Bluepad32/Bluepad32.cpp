@@ -428,9 +428,13 @@ static void send_feedback_cb(btstack_timer_source *ts)
 {
     uni_hid_device_t* bp_device = nullptr;
     const uint32_t now_ms = to_ms_since_boot(get_absolute_time());
-    /* Rumble read once per gamepad per tick (both Joy-Cons of a pair share one). */
+    /* Read feedback once per gamepad per tick (both Joy-Cons of a pair share one).
+     * Do not block the BT run loop on the USB core's feedback mutex. */
     Gamepad::PadOut pad_out[MAX_GAMEPADS];
-    bool pad_out_read[MAX_GAMEPADS] = {};
+    Gamepad::Lightbar lightbar[MAX_GAMEPADS];
+    bool feedback_attempted[MAX_GAMEPADS] = {};
+    bool feedback_ready[MAX_GAMEPADS] = {};
+    static uint32_t feedback_lock_misses = 0;
 
     for (uint8_t i = 0; i < CONFIG_BLUEPAD32_MAX_DEVICES; ++i)
     {
@@ -470,11 +474,22 @@ static void send_feedback_cb(btstack_timer_source *ts)
             continue;
 
         /* Peak since the last tick, so host pulses shorter than FEEDBACK_TIME_MS still play. */
-        if (!pad_out_read[gp_idx])
+        if (!feedback_attempted[gp_idx])
         {
-            pad_out[gp_idx] = bt_devices_[gp_idx].gamepad->take_pad_out_peak();
-            pad_out_read[gp_idx] = true;
+            feedback_attempted[gp_idx] = true;
+            feedback_ready[gp_idx] = bt_devices_[gp_idx].gamepad->try_take_feedback(
+                pad_out[gp_idx], lightbar[gp_idx]);
+            if (!feedback_ready[gp_idx])
+            {
+                ++feedback_lock_misses;
+                // Log the first miss and powers of two; avoid flooding the event buffer.
+                if ((feedback_lock_misses & (feedback_lock_misses - 1u)) == 0u)
+                    diag::event(now_ms, "BT feedback lock busy: misses=%u",
+                                static_cast<unsigned>(feedback_lock_misses));
+            }
         }
+        if (!feedback_ready[gp_idx])
+            continue;  // Preserve pending rumble/colour for the next feedback tick.
         const Gamepad::PadOut gp_out = pad_out[gp_idx];
         if (bp_device->controller_type == CONTROLLER_TYPE_XBoxOneController && bp_device->hids_cid != 0 &&
             gp_out.rumble_l == 0 && gp_out.rumble_r == 0)
@@ -514,7 +529,7 @@ static void send_feedback_cb(btstack_timer_source *ts)
                 }
             }
         }
-        apply_host_lightbar(bp_device, i, bt_devices_[gp_idx].gamepad->get_host_lightbar(), now_ms);
+        apply_host_lightbar(bp_device, i, lightbar[gp_idx], now_ms);
     }
     /* Diagnostics: rates roll over; whether new controllers are accepted. */
     diag::tick(now_ms);

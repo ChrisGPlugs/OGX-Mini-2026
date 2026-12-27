@@ -372,6 +372,15 @@ if(OGXM_DIAG_BT_ONLY)
     message(STATUS "BT-only diagnostic: USB host disabled; native USB device retained.")
 endif()
 
+option(OGXM_DIAG_NO_RUMBLE "Suppress Bluetooth motor feedback for diagnostics" OFF)
+if(OGXM_DIAG_NO_RUMBLE)
+    if(NOT OGXM_DIAG_BT_ONLY)
+        message(FATAL_ERROR "OGXM_DIAG_NO_RUMBLE requires OGXM_DIAG_BT_ONLY")
+    endif()
+    add_compile_definitions(CONFIG_OGXM_DIAG_NO_RUMBLE=1)
+    message(STATUS "NoRumble diagnostic: gameplay and connection rumble disabled; keepalive retained.")
+endif()
+
 # Cyclone2Trace also owns the shared Bluetooth/XInput face-map state.
 if(EN_USB_HOST OR EN_BLUETOOTH)
     list(APPEND SOURCES_BOARD
@@ -745,6 +754,10 @@ endif()
 
 if(OGXM_DIAG_BT_ONLY)
     set(EXE_FILENAME "${EXE_FILENAME}-BTOnly")
+endif()
+
+if(OGXM_DIAG_NO_RUMBLE)
+    set(EXE_FILENAME "${EXE_FILENAME}-NoRumble")
 endif()
 
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})

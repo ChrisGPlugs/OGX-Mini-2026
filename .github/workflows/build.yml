@@ -5,7 +5,7 @@ name: Build and Release
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-BTDiag-ReportMapTimer-BTOnly]
+    branches: [ChrisGPlugs-NeoPixel-BTDiag-ReportMapTimer-BTOnly-NoRumble]
   pull_request:
     branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:
@@ -206,6 +206,7 @@ jobs:
               -DCMAKE_BUILD_TYPE=Release \
               -DOGXM_BOARD=${{ matrix.board }} \
               -DOGXM_DIAG_BT_ONLY=${{ (matrix.board == 'PI_PICOW' || matrix.board == 'PI_PICO2W') && 'ON' || 'OFF' }} \
+              -DOGXM_DIAG_NO_RUMBLE=${{ (matrix.board == 'PI_PICOW' || matrix.board == 'PI_PICO2W') && 'ON' || 'OFF' }} \
               -DMAX_GAMEPADS=1 &&
             cmake --build '$BUILD_DIR'"
 

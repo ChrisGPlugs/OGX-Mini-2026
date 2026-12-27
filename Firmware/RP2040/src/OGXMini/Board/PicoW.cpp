@@ -492,6 +492,9 @@ void pico_w::run() {
 #if defined(CONFIG_OGXM_DIAG_BT_ONLY)
     diag::event(to_ms_since_boot(get_absolute_time()), "BT-only diagnostic: PIO USB host disabled");
 #endif
+#if defined(CONFIG_OGXM_DIAG_NO_RUMBLE)
+    diag::event(to_ms_since_boot(get_absolute_time()), "NoRumble diagnostic: gameplay and connect rumble off");
+#endif
     multicore_reset_core1();
 
     UserSettings& user_settings = UserSettings::get_instance();

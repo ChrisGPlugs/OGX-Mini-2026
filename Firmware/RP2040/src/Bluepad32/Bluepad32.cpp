@@ -475,7 +475,13 @@ static void send_feedback_cb(btstack_timer_source *ts)
             pad_out[gp_idx] = bt_devices_[gp_idx].gamepad->take_pad_out_peak();
             pad_out_read[gp_idx] = true;
         }
-        const Gamepad::PadOut gp_out = pad_out[gp_idx];
+        Gamepad::PadOut gp_out = pad_out[gp_idx];
+#if defined(CONFIG_OGXM_DIAG_NO_RUMBLE)
+        // Consume host feedback normally, suppress motor output only.
+        // Keep BLE idle keepalive active even while the host requests rumble.
+        gp_out.rumble_l = 0;
+        gp_out.rumble_r = 0;
+#endif
         if (bp_device->controller_type == CONTROLLER_TYPE_XBoxOneController && bp_device->hids_cid != 0 &&
             gp_out.rumble_l == 0 && gp_out.rumble_r == 0)
         {
@@ -1111,6 +1117,10 @@ static void device_disconnected_cb(uni_hid_device_t* device) {
 
 static void ogxm_play_connection_rumble(uni_hid_device_t* device)
 {
+#if defined(CONFIG_OGXM_DIAG_NO_RUMBLE)
+    (void)device;
+    return;
+#endif
     if (device == nullptr || device->report_parser.play_dual_rumble == nullptr) {
         return;
     }

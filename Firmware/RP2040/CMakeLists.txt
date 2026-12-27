@@ -384,6 +384,7 @@ if(EN_USB_HOST)
     add_compile_definitions(CONFIG_EN_USB_HOST=1)
     list(APPEND SOURCES_BOARD
         ${SRC}/USBHost/tuh_callbacks.cpp
+        ${SRC}/USBHost/PioUsbRelease.c
         # HID
         ${SRC}/USBHost/HostDriver/DInput/DInput.cpp
         ${SRC}/USBHost/HostDriver/PSClassic/PSClassic.cpp
@@ -747,7 +748,7 @@ if(OGXM_DIAG_BT_ONLY)
     set(EXE_FILENAME "${EXE_FILENAME}-BTOnly")
 endif()
 
-set(EXE_FILENAME "${EXE_FILENAME}-Teardown-FeedbackTryLock-LETrace-EarlyParams-HCI-LegacyBond")
+set(EXE_FILENAME "${EXE_FILENAME}-Teardown-FeedbackTryLock-LETrace-EarlyParams-HCI-LegacyBond-DMARelease")
 
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})
 

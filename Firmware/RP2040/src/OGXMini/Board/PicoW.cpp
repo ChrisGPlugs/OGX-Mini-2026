@@ -35,6 +35,7 @@
 #include "host/hcd.h"
 #include "pio_usb.h"
 #include "USBHost/HostManager.h"
+#include "USBHost/PioUsbRelease.h"
 #include "Input/InputSlot.h"
 #include <pico/flash.h>
 #include "Wii/WiiReportConverter.h"
@@ -71,6 +72,9 @@ constexpr int32_t PIO_LINE_STABLE_US = 40 * 1000;
 constexpr uint32_t USB_FEEDBACK_INTERVAL_MS = 200;
 
 static bool s_pio_usb_tuh_inited = false;
+/* TinyUSB deinit leaves Pico-PIO-USB's hardware claims intact. Track successful starts
+ * separately so the first start never releases resources owned by another subsystem. */
+static bool s_pio_usb_hw_claimed = false;
 /** When true, `pio_usb_host_frame()` runs from SDK repeating_timer at 1 kHz (not from main-loop catch-up). */
 static bool s_pico_w_usb_sof_hw_timer = false;
 static repeating_timer_t s_pico_w_usb_sof_timer;
@@ -248,6 +252,14 @@ static void pico_w_pio_usb_bt_mux_tick() {
         hm.initialize(_gamepads);
         // PIO USB takes over D+/D−; GPIO edge IRQs on those pins must be off or IO_IRQ floods and BT stalls.
         board_api_usbh::suspend_line_irq();
+        // The previous full stop already deinitialised TinyUSB and stopped SOF.
+        // Release its retained PIO/DMA claims before the next pio_usb_bus_init().
+        if (s_pio_usb_hw_claimed) {
+            pico_w_usb_sof_timer_stop();
+            pio_usb_release_hw();
+            s_pio_usb_hw_claimed = false;
+            diag::event(to_ms_since_boot(get_absolute_time()), "PIO USB previous DMA/PIO resources released");
+        }
         pio_usb_configuration_t pio_cfg = PIO_USB_CONFIG;
         pio_cfg.alarm_pool = nullptr;
         pio_cfg.skip_alarm_pool = true;
@@ -259,6 +271,7 @@ static void pico_w_pio_usb_bt_mux_tick() {
             bluepad32::wired_usb_release_enable_bt_pairing();
             return;
         }
+        s_pio_usb_hw_claimed = true;
         s_pio_usb_tuh_inited = true;
         pico_w_usb_sof_timer_start();
     }

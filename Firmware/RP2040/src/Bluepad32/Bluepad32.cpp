@@ -1837,7 +1837,7 @@ extern "C" void ogxm_trace_early_params(uint16_t handle, uint8_t stage, int stat
                 names[stage], unsigned(handle), status, unsigned(interval));
 }
 extern "C" void ogxm_trace_le_security(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
-    static const char* const names[] = {"?", "just works", "pair start", "reencrypt start", "reencrypt done", "pair done", "encrypted"};
+    static const char* const names[] = {"?", "just works", "pair start", "reencrypt start", "reencrypt done", "pair done", "encrypted", "11a legacy bond", "pair bonded", "bond missing"};
     if (stage >= sizeof(names) / sizeof(names[0])) return;
     diag::event(to_ms_since_boot(get_absolute_time()), "LE %s h=%04x rc=%02x detail=%02x",
                 names[stage], unsigned(handle), unsigned(status), unsigned(detail));

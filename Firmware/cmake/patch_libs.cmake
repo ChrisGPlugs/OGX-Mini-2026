@@ -213,13 +213,11 @@ function(apply_lib_patches EXTERNAL_DIR)
     ogxm_apply_patch_series("Bluepad32 timer teardown" "${BLUEPAD32_PATH}"
         "${EXTERNAL_DIR}/patches/bluepad32_timer_teardown.diff")
 
-    # Diagnostic only: LE security and existing Xbox command outcomes.
-    ogxm_apply_patch_series("Bluepad32 LE trace" "${BLUEPAD32_PATH}"
-        "${EXTERNAL_DIR}/patches/bluepad32_le_trace.diff")
-
-    # Pico W diagnostic: early parameters, independent of pairing and the LE trace.
-    ogxm_apply_patch_series("Bluepad32 Xbox early parameters" "${BLUEPAD32_PATH}"
-        "${EXTERNAL_DIR}/patches/bluepad32_xbox_early_params.diff")
+    # Ordered diagnostics series: later bonding changes touch earlier LE trace hunks.
+    ogxm_apply_patch_series("Bluepad32 Xbox LE diagnostic" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_le_trace.diff"
+        "${EXTERNAL_DIR}/patches/bluepad32_xbox_early_params.diff"
+        "${EXTERNAL_DIR}/patches/bluepad32_xbox_legacy_bond_diag.diff")
 
     # Pico SDK 2.1.x still lists BTstack's old hids_client.c; Bluepad32's BTstack
     # v1.8 renamed it to hids_host.c. Patch the SDK cmake when using that tree.

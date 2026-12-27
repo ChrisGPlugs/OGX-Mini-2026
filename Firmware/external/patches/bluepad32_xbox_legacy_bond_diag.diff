@@ -1,0 +1,87 @@
+diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/bt/uni_bt_le.c
+--- a/src/components/bluepad32/bt/uni_bt_le.c
++++ b/src/components/bluepad32/bt/uni_bt_le.c
+@@ -203,6 +203,19 @@
+            device->product_id == UNI_SW2_JOYCON_R_PID;
+ }
+ 
++/* Temporary Pico W diagnostic: use the same Xbox legacy bonding policy
++ * as the earlier successful Pico 2 W HCI diagnostic. The advertising
++ * classification is necessarily used before Device Information supplies PID. */
++static bool ogxm_diag_xbox_11a_bonding(const uni_hid_device_t* device) {
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW)
++    return device && ogxm_device_is_xbox_ble(device) && !ogxm_device_is_switch2(device);
++#else
++    (void)device;
++    return false;
++#endif
++}
++void ogxm_trace_le_security(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail);
++
+ /**
+  * Switch 2 and Xbox BLE: AuthReq=0 (no bonding). Switch 2 SYNC fails with
+  * CONFIRM_VALUE_FAILED if bonding/SC is requested; Xbox bonded re-encryption
+@@ -214,6 +227,16 @@
+                                     hci_con_handle_t con_handle,
+                                     bd_addr_type_t peer_type,
+                                     const bd_addr_t addr) {
++    if (ogxm_diag_xbox_11a_bonding(device)) {
++        /* Match 11a: Just Works with bonding, clear only this peer's stale key. */
++        ogxm_trace_le_security(con_handle, 7, SM_AUTHREQ_BONDING, gap_bonded(con_handle) ? 1 : 0);
++        sm_set_authentication_requirements(SM_AUTHREQ_BONDING);
++        bd_addr_t delete_addr;
++        memcpy(delete_addr, addr, sizeof(bd_addr_t));
++        gap_delete_bonding(peer_type, delete_addr);
++        sm_request_pairing(con_handle);
++        return;
++    }
+     if (ogxm_device_is_switch2(device) || ogxm_device_is_xbox_ble(device)) {
+         bd_addr_t delete_addr;
+         memcpy(delete_addr, addr, sizeof(bd_addr_t));
+@@ -710,7 +733,8 @@
+                      * Xbox BLE that already re-encrypted with a host bond: tear down and
+                      * force a Just Works reconnect (bonded path stalls HOGP / kills input).
+                      */
+-                    if (device->vendor_id == 0x045e && s_le_reencryption_succeeded) {
++                    if (device->vendor_id == 0x045e && s_le_reencryption_succeeded &&
++                        !ogxm_diag_xbox_11a_bonding(device)) {
+                         bd_addr_t bond_addr;
+                         memcpy(bond_addr, device->conn.btaddr, sizeof(bd_addr_t));
+                         logi("Xbox BLE: bonded session after DIS — drop for Just Works reconnect\n");
+@@ -974,7 +998,7 @@
+             con_handle = sm_event_reencryption_started_get_handle(packet);
+             ogxm_trace_le_security(con_handle, 3, 0, 0);
+             device = uni_hid_device_get_instance_for_connection_handle(con_handle);
+-            if (device && ogxm_device_is_xbox_ble(device)) {
++            if (device && ogxm_device_is_xbox_ble(device) && !ogxm_diag_xbox_11a_bonding(device)) {
+                 bd_addr_type_t addr_type = (bd_addr_type_t)sm_event_reencryption_started_get_addr_type(packet);
+                 logi("Xbox BLE: abort re-encryption, Just Works pair\n");
+                 gap_delete_bonding(addr_type, addr);
+@@ -991,7 +1015,7 @@
+                     s_le_reencryption_succeeded = true;
+                     /* If Xbox-compatible (incl. empty-name SCUF), drop bonded path now. */
+                     device = uni_hid_device_get_instance_for_connection_handle(con_handle);
+-                    if (device && ogxm_device_is_xbox_ble(device)) {
++                    if (device && ogxm_device_is_xbox_ble(device) && !ogxm_diag_xbox_11a_bonding(device)) {
+                         bd_addr_t bond_addr;
+                         bd_addr_type_t addr_type =
+                             (bd_addr_type_t)sm_event_reencryption_complete_get_addr_type(packet);
+@@ -1025,6 +1049,9 @@
+                         logi("Switch2: retry SMP after bond clear\n");
+                         sm_set_authentication_requirements(0);
+                         sm_request_pairing(con_handle);
++                    } else if (ogxm_diag_xbox_11a_bonding(device)) {
++                        ogxm_trace_le_security(con_handle, 9, ERROR_CODE_PIN_OR_KEY_MISSING, 0);
++                        hog_disconnect(con_handle);
+                     } else if (device && ogxm_device_is_xbox_ble(device)) {
+                         logi("Xbox BLE: Just Works pair after bond mismatch\n");
+                         sm_set_authentication_requirements(0);
+@@ -1058,6 +1085,8 @@
+             switch (status) {
+                 case ERROR_CODE_SUCCESS:
+                     logi("Pairing complete, success\n");
++                    if (ogxm_diag_xbox_11a_bonding(device))
++                        ogxm_trace_le_security(con_handle, 8, 0, gap_bonded(con_handle) ? 1 : 0);
+                     s_ble_auth_mismatch_retry = 0;
+                     s_le_reencryption_succeeded = false;
+                     /* First-time pair (not re-encryption): continue to DIS → HIDS.

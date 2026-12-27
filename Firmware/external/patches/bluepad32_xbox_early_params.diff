@@ -5,7 +5,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
  static uni_hid_device_t* s_hogp_pending_device;
  static uint8_t s_hogp_ready_retries;
  
-+#if defined(CONFIG_OGXM_BOARD_PI_PICOW)
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
 +/* Diagnostic: negotiate the 1708 BLE interval before HID discovery. */
 +__attribute__((weak)) void ogxm_trace_early_params(uint16_t handle, uint8_t stage, int status, uint16_t interval) {
 +    (void)handle; (void)stage; (void)status; (void)interval;
@@ -30,7 +30,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
      uint8_t status;
      uni_hid_device_t* device;
  
-+#if defined(CONFIG_OGXM_BOARD_PI_PICOW)
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
 +    early_le_cancel(con_handle);
 +#endif
      if (s_dis_query_handle == con_handle)
@@ -51,7 +51,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
      start_hogp_gatt_now(device);
 +}
 +
-+#if defined(CONFIG_OGXM_BOARD_PI_PICOW)
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
 +static void early_le_timer_cb(btstack_timer_source_t* ts) {
 +    const hci_con_handle_t handle = s_early_le_handle;
 +    if (handle == UNI_BT_CONN_HANDLE_INVALID)
@@ -73,7 +73,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
 +#endif
 +
 +static void start_hogp_gatt(void* context) {
-+#if defined(CONFIG_OGXM_BOARD_PI_PICOW)
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
 +    uni_hid_device_t* device = (uni_hid_device_t*)context;
 +    /* DIS has supplied VID/PID. Do not alter pairing or the normal HID path.
 +     * Wait asynchronously for confirmation, with a 2 s bounded fallback. */
@@ -108,7 +108,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
              // gap_start_scan();
              break;
  
-+#if defined(CONFIG_OGXM_BOARD_PI_PICOW)
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
 +        case HCI_SUBEVENT_LE_CONNECTION_UPDATE_COMPLETE:
 +            if (s_early_le_handle != UNI_BT_CONN_HANDLE_INVALID &&
 +                hci_subevent_le_connection_update_complete_get_connection_handle(packet) == s_early_le_handle) {
@@ -128,7 +128,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
  }
  
  void uni_bt_le_on_hci_disconnection_complete(uint16_t channel, const uint8_t* packet, uint16_t size) {
-+#if defined(CONFIG_OGXM_BOARD_PI_PICOW)
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
 +    early_le_cancel(hci_event_disconnection_complete_get_connection_handle(packet));
 +#endif
      ARG_UNUSED(channel);

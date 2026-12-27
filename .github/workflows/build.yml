@@ -1,10 +1,10 @@
 name: Build and Release
 
-# Pico W Bluetooth diagnostic: boot directly into WebApp without mode combos.
+# Pico W and Pico 2 W Bluetooth diagnostic: boot directly into WebApp without mode combos.
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-BTDiag-FeedbackTryLock-PicoW-WebApp-LETrace-EarlyParams-HCI-LegacyBond]
+    branches: [ChrisGPlugs-NeoPixel-BTDiag-FeedbackTryLock-Both-WebApp-LETrace-EarlyParams-HCI-LegacyBond]
   workflow_dispatch:
 
 permissions:
@@ -74,7 +74,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: [PI_PICOW]
+        board: [PI_PICOW, PI_PICO2W]
 
     steps:
       - name: Checkout

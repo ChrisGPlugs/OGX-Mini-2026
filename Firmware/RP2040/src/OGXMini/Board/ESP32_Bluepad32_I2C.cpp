@@ -15,6 +15,7 @@
 #include "USBDevice/DeviceManager.h"
 #include "UserSettings/UserSettings.h"
 #include "Diagnostics/DiagnosticsBoard.h"
+#include "Diagnostics/Diagnostics.h"
 #include "Board/board_api.h"
 #include "Board/esp32_api.h"
 #if defined(CONFIG_OGXM_HYBRID_INSTALLER)

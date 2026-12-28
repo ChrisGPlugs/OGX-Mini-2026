@@ -6,7 +6,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
  static uint8_t s_hogp_ready_retries;
  
 +#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W) || defined(ESP_PLATFORM)
-+/* Diagnostic: negotiate the 1708 BLE interval before HID discovery. */
++/* Diagnostic: negotiate the 1708/1914 BLE interval before HID discovery. */
 +__attribute__((weak)) void ogxm_trace_early_params(uint16_t handle, uint8_t stage, int status, uint16_t interval) {
 +    (void)handle; (void)stage; (void)status; (void)interval;
 +}
@@ -77,7 +77,7 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
 +    uni_hid_device_t* device = (uni_hid_device_t*)context;
 +    /* DIS has supplied VID/PID. Do not alter pairing or the normal HID path.
 +     * Wait asynchronously for confirmation, with a 2 s bounded fallback. */
-+    if (device && device->vendor_id == 0x045e && device->product_id == 0x0b20 &&
++    if (device && device->vendor_id == 0x045e && (device->product_id == 0x0b20 || device->product_id == 0x0b13) &&
 +        device->conn.handle != UNI_BT_CONN_HANDLE_INVALID &&
 +        gap_get_connection_type(device->conn.handle) == GAP_CONNECTION_LE) {
 +        const hci_con_handle_t handle = device->conn.handle;

@@ -11,10 +11,10 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
 +}
 +
 +/* DIS has identified the controller by the time discovery starts.
-+ * Limit this test to the model 1708 BLE PID on Pico W / Pico 2 W / ESP-IDF. */
++ * Limit to Xbox 1708 and 1914 BLE PIDs on Pico W / Pico 2 W / ESP-IDF. */
 +static bool ogxm_diag_live_xbox_map(const uni_hid_device_t* device) {
 +#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W) || defined(ESP_PLATFORM)
-+    return device != NULL && device->vendor_id == 0x045e && device->product_id == 0x0b20;
++    return device != NULL && device->vendor_id == 0x045e && (device->product_id == 0x0b20 || device->product_id == 0x0b13);
 +#else
 +    (void)device;
 +    return false;

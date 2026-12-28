@@ -1,4 +1,4 @@
-name: DynaMight ESP32 diagnostic
+name: DynaMight ESP32 and embedded installer
 on:
   push:
     branches: [ChrisGPlugs-NeoPixel-HybridInstaller]
@@ -6,6 +6,7 @@ on:
       - 'Firmware/external/patches/**'
       - 'Firmware/ESP32/**'
       - 'Firmware/cmake/**'
+      - 'Firmware/RP2040/**'
       - '.github/workflows/hybrid-esp32-diagnostic.yml'
   workflow_dispatch:
 
@@ -48,4 +49,61 @@ jobs:
         with:
           name: esp32-DYNAMIGHT-LiveReportMap-${{ env.short_sha }}
           path: output/*.combined.bin
+          if-no-files-found: error
+
+  installer:
+    name: Build matched DynaMight installer UF2
+    needs: esp32
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout submodules
+        run: .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1
+      - name: Install RP2040 toolchain
+        run: |
+          .github/scripts/retry.sh 5 5m -- sudo apt-get update
+          .github/scripts/retry.sh 5 15m -- sudo apt-get install -y cmake ninja-build gcc-arm-none-eabi libnewlib-arm-none-eabi libstdc++-arm-none-eabi-newlib
+      - name: Obtain Pico SDK and pinned ESP Serial Flasher
+        run: |
+          set -euo pipefail
+          SDK="$GITHUB_WORKSPACE/Firmware/external/pico-sdk"
+          rm -rf "$SDK"
+          .github/scripts/retry.sh 5 10m -- git clone --branch 2.1.0 --depth 1 --recurse-submodules https://github.com/raspberrypi/pico-sdk.git "$SDK"
+          for HEADER in pio_types.h output_format.h; do
+            FILE="$SDK/tools/pioasm/$HEADER"
+            if ! grep -q '#include <cstdint>' "$FILE"; then
+              sed -i '1i#include <cstdint>' "$FILE"
+            fi
+          done
+          .github/scripts/retry.sh 5 10m -- git clone --branch v1.9.0 --depth 1 https://github.com/espressif/esp-serial-flasher.git "$RUNNER_TEMP/esp-serial-flasher"
+          test "$(git -C "$RUNNER_TEMP/esp-serial-flasher" rev-parse HEAD)" = 42ec975a920b813437730c4b968372e3391cf046
+      - name: Download matched ESP32 image
+        uses: actions/download-artifact@v4
+        with:
+          pattern: esp32-DYNAMIGHT-LiveReportMap-*
+          path: matched
+          merge-multiple: true
+      - name: Build embedded installer
+        run: |
+          set -euo pipefail
+          IMAGE="$GITHUB_WORKSPACE/matched/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-LiveReportMap-${GITHUB_SHA:0:7}.combined.bin"
+          test -s "$IMAGE"
+          cmake -S Firmware/RP2040 -B build-installer -G Ninja \
+            -DPICO_SDK_PATH="$GITHUB_WORKSPACE/Firmware/external/pico-sdk" \
+            -DCMAKE_BUILD_TYPE=Release -DOGXM_BOARD=DYNAMIGHT_DVD_DONGLE -DMAX_GAMEPADS=1 \
+            -DOGXM_HYBRID_ESP32_IMAGE="$IMAGE" \
+            -DOGXM_ESP_SERIAL_FLASHER_DIR="$RUNNER_TEMP/esp-serial-flasher"
+          cmake --build build-installer
+          mkdir -p output
+          UF2=$(find build-installer -maxdepth 1 -name '*HybridInstaller.uf2' -print -quit)
+          test -s "$UF2"
+          cp "$UF2" "output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-HybridInstaller-${GITHUB_SHA:0:7}.uf2"
+          echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+          cp "$RUNNER_TEMP/esp-serial-flasher/LICENSE" output/ESP-Serial-Flasher-LICENSE.txt
+          sha256sum output/*.uf2 "$IMAGE"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: uf2-DYNAMIGHT-HybridInstaller-${{ env.short_sha }}
+          path: output/*
           if-no-files-found: error

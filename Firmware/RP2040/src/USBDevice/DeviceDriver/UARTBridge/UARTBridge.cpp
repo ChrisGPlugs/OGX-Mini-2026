@@ -4,6 +4,9 @@
 #include "Descriptors/CDCDev.h"
 #include "USBDevice/DeviceDriver/UARTBridge/UARTBridge.h"
 #include "USBDevice/DeviceDriver/UARTBridge/uart_bridge/uart_bridge.h"
+#if defined(CONFIG_OGXM_HYBRID_INSTALLER)
+#include "HybridInstaller/HybridInstaller.h"
+#endif
 
 void UARTBridgeDevice::initialize()
 {
@@ -106,10 +109,16 @@ const uint8_t * UARTBridgeDevice::get_descriptor_device_qualifier_cb()
 
 void UARTBridgeDevice::line_state_cb(uint8_t itf, bool dtr, bool rts)
 {
+#if defined(CONFIG_OGXM_HYBRID_INSTALLER)
+    if (hybrid_installer::active()) return; // Installer owns EN/IO0.
+#endif
     uart_bridge_line_state_cb(itf, dtr, rts);
 }
 
 void UARTBridgeDevice::line_coding_cb(uint8_t itf, cdc_line_coding_t const* p_line_coding)
 {
+#if defined(CONFIG_OGXM_HYBRID_INSTALLER)
+    if (hybrid_installer::active()) return; // Installer owns the UART.
+#endif
     uart_bridge_line_coding_cb(itf, p_line_coding);
 }

@@ -17,6 +17,9 @@
 #include "Diagnostics/DiagnosticsBoard.h"
 #include "Board/board_api.h"
 #include "Board/esp32_api.h"
+#if defined(CONFIG_OGXM_HYBRID_INSTALLER)
+#include "HybridInstaller/HybridInstaller.h"
+#endif
 #include "Gamepad/Gamepad.h"
 #include "Gamepad/I2CWirePad.h"
 #include "TaskQueue/TaskQueue.h"
@@ -189,8 +192,11 @@ void esp32_bp32_i2c::initialize() {
 #endif
 
     //MODE_SEL_PIN is used to determine if UART bridge should be run
-    _uart_bridge_mode = 
-        (esp32_api::uart_bridge_mode() || update_needed(user_settings));
+    const bool modesel_pressed = esp32_api::uart_bridge_mode();
+#if defined(CONFIG_OGXM_HYBRID_INSTALLER)
+    hybrid_installer::select(modesel_pressed);
+#endif
+    _uart_bridge_mode = (modesel_pressed || update_needed(user_settings));
 
     DeviceDriverType driver_type = 
         _uart_bridge_mode ? 
@@ -201,6 +207,9 @@ void esp32_bp32_i2c::initialize() {
 
 void esp32_bp32_i2c::run() {
     if (_uart_bridge_mode) {
+#if defined(CONFIG_OGXM_HYBRID_INSTALLER)
+        if (hybrid_installer::active()) hybrid_installer::run();
+#endif
         run_uart_bridge();
         return;
     }

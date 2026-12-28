@@ -604,6 +604,47 @@ pico_sdk_init()
 
 add_executable(${FW_NAME} ${SOURCES_BOARD})
 
+# Opt-in, DynaMight-only embedded ESP32 installer. Normal images have no
+# payload, no flasher dependency and retain their original boot behaviour.
+set(OGXM_HYBRID_ESP32_IMAGE "" CACHE FILEPATH "Matched merged ESP32 BIN at flash offset zero")
+set(OGXM_ESP_SERIAL_FLASHER_DIR "" CACHE PATH "Pinned Espressif esp-serial-flasher v1.9.0 source")
+if(OGXM_HYBRID_ESP32_IMAGE)
+    if(NOT OGXM_BOARD STREQUAL "DYNAMIGHT_DVD_DONGLE")
+        message(FATAL_ERROR "Embedded installer is only supported on DynaMight DVD Dongle")
+    endif()
+    if(OGXM_RETAIL STREQUAL "TRUE")
+        message(FATAL_ERROR "Embedded installer is not supported in retail mode")
+    endif()
+    if(NOT EXISTS "${OGXM_ESP_SERIAL_FLASHER_DIR}/port/pi_pico_port.h")
+        message(FATAL_ERROR "Provide the pinned ESP Serial Flasher source directory")
+    endif()
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    set(OGXM_PAYLOAD_DIR "${CMAKE_CURRENT_BINARY_DIR}/hybrid_payload")
+    file(MAKE_DIRECTORY "${OGXM_PAYLOAD_DIR}")
+    configure_file("${OGXM_HYBRID_ESP32_IMAGE}" "${OGXM_PAYLOAD_DIR}/payload.bin" COPYONLY)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${CMAKE_CURRENT_LIST_DIR}/cmake/generate_hybrid_payload.py")
+    execute_process(COMMAND "${Python3_EXECUTABLE}"
+        "${CMAKE_CURRENT_LIST_DIR}/cmake/generate_hybrid_payload.py" "${OGXM_PAYLOAD_DIR}"
+        RESULT_VARIABLE OGXM_PAYLOAD_RESULT)
+    if(NOT OGXM_PAYLOAD_RESULT EQUAL 0)
+        message(FATAL_ERROR "Invalid embedded ESP32 payload")
+    endif()
+    set(PORT PI_PICO)
+    set(MD5_ENABLED ON)
+    set(SERIAL_FLASHER_RESET_HOLD_TIME_MS 500)
+    set(SERIAL_FLASHER_BOOT_HOLD_TIME_MS 500)
+    add_subdirectory("${OGXM_ESP_SERIAL_FLASHER_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/esp_serial_flasher")
+    target_link_libraries(flasher PUBLIC hardware_uart)
+    target_sources(${FW_NAME} PRIVATE
+        "${SRC}/HybridInstaller/HybridInstaller.cpp"
+        "${OGXM_PAYLOAD_DIR}/payload.S")
+    target_include_directories(${FW_NAME} PRIVATE "${OGXM_PAYLOAD_DIR}")
+    target_compile_definitions(${FW_NAME} PRIVATE CONFIG_OGXM_HYBRID_INSTALLER=1)
+    target_link_libraries(${FW_NAME} PRIVATE flasher)
+endif()
+
+
 # Generate identity on each build, not just at configure time: incremental
 # builds after switching commits must report the actual checkout.
 set(OGXM_ID_VARIANT "Multi")
@@ -618,6 +659,9 @@ if(OGXM_DIAG_BT_ONLY)
 endif()
 if(OGXM_RETAIL STREQUAL "TRUE")
     string(APPEND OGXM_ID_VARIANT "-Retail")
+endif()
+if(OGXM_HYBRID_ESP32_IMAGE)
+    string(APPEND OGXM_ID_VARIANT "-HybridInstaller")
 endif()
 set(OGXM_ID_DIR "${CMAKE_CURRENT_BINARY_DIR}/build_identity")
 add_custom_target(ogxm_build_identity
@@ -776,6 +820,9 @@ if(OGXM_DIAG_BT_ONLY)
     set(EXE_FILENAME "${EXE_FILENAME}-BTOnly")
 endif()
 
+if(OGXM_HYBRID_ESP32_IMAGE)
+    string(APPEND EXE_FILENAME "-HybridInstaller")
+endif()
 set_target_properties(${FW_NAME} PROPERTIES OUTPUT_NAME ${EXE_FILENAME})
 
 pico_add_extra_outputs(${FW_NAME})

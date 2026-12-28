@@ -1,0 +1,51 @@
+name: DynaMight ESP32 diagnostic
+on:
+  push:
+    branches: [ChrisGPlugs-NeoPixel-HybridInstaller]
+    paths:
+      - 'Firmware/external/patches/**'
+      - 'Firmware/ESP32/**'
+      - 'Firmware/cmake/**'
+      - '.github/workflows/hybrid-esp32-diagnostic.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  esp32:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Checkout submodules
+        run: .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1
+      - name: Build DynaMight ESP32 diagnostic
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          docker run --rm -v "$GITHUB_WORKSPACE:/project" -w /project/Firmware/ESP32 \
+            espressif/idf:v5.4.2 bash -ec '
+              git config --global --add safe.directory "*"
+              idf.py -B /project/build-dynamight-esp32 -DOGXM_DYNAMIGHT_DVD_DONGLE=ON build
+              cd /project/build-dynamight-esp32
+              esptool.py --chip esp32 merge_bin -o /project/output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin @flash_args
+            '
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          commands = json.loads(Path("build-dynamight-esp32/compile_commands.json").read_text())
+          le = [c for c in commands if Path(c["file"]).name == "uni_bt_le.c"]
+          assert le, "Bluepad32 LE source not compiled"
+          assert all("-DESP_PLATFORM" in c.get("command", " ".join(c.get("arguments", []))) for c in le), "ESP_PLATFORM missing: live report-map test would not be active"
+          print("ESP32 live report-map platform guard verified")
+          PY
+          test -s output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
+          mv output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin \
+            "output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-LiveReportMap-${GITHUB_SHA:0:7}.combined.bin"
+          echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: esp32-DYNAMIGHT-LiveReportMap-${{ env.short_sha }}
+          path: output/*.combined.bin
+          if-no-files-found: error

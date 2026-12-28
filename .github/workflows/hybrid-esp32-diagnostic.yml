@@ -6,6 +6,7 @@ on:
       - 'Firmware/external/patches/**'
       - 'Firmware/ESP32/**'
       - 'Firmware/cmake/**'
+      - 'Firmware/Common/**'
       - 'Firmware/RP2040/**'
       - '.github/workflows/hybrid-esp32-diagnostic.yml'
   workflow_dispatch:
@@ -20,7 +21,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Checkout submodules
-        run: .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1
+        run: |
+          .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1 -- \
+            Firmware/external/bluepad32 Firmware/external/libfixmath
       - name: Build DynaMight ESP32 diagnostic
         run: |
           set -euo pipefail
@@ -59,7 +62,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Checkout submodules
-        run: .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1
+        run: |
+          .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1 -- \
+            Firmware/external/bluepad32 Firmware/external/libfixmath \
+            Firmware/external/tinyusb Firmware/external/Pico-PIO-USB
       - name: Install RP2040 toolchain
         run: |
           .github/scripts/retry.sh 5 5m -- sudo apt-get update

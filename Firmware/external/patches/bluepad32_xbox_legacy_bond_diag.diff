@@ -5,11 +5,11 @@ diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/
             device->product_id == UNI_SW2_JOYCON_R_PID;
  }
  
-+/* Temporary Pico W / Pico 2 W diagnostic: use the same Xbox legacy bonding policy
++/* Pico W / Pico 2 W / ESP32 diagnostic: use the same Xbox legacy bonding policy
 + * as the earlier successful Pico 2 W HCI diagnostic. The advertising
 + * classification is necessarily used before Device Information supplies PID. */
 +static bool ogxm_diag_xbox_11a_bonding(const uni_hid_device_t* device) {
-+#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W)
++#if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W) || defined(ESP_PLATFORM)
 +    return device && ogxm_device_is_xbox_ble(device) && !ogxm_device_is_switch2(device);
 +#else
 +    (void)device;

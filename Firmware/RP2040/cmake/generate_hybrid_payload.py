@@ -23,5 +23,12 @@ path = (out / "payload.bin").as_posix().replace('"', '\\"')
     '.section .rodata.ogxm_hybrid_payload,"a",%progbits\n'
     '.balign 4\n.global ogxm_hybrid_payload\nogxm_hybrid_payload:\n'
     f'.incbin "{path}"\n'
+    '#if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)\n'
+    '.section .rodata.ogxm_hybrid_marker,"a",%progbits\n'
+    '.balign 4096\n.global ogxm_hybrid_marker\nogxm_hybrid_marker:\n'
+    '.ascii "OGXMARK1"\n'
+    f'.ascii "{hashlib.md5(image).hexdigest()}"\n'
+    '.fill 4056,1,0xff\n'
+    '#endif\n'
 )
 print(f"Embedded ESP32 payload: {len(image)} bytes; SHA-256 {hashlib.sha256(image).hexdigest()}")

@@ -5,6 +5,12 @@
 #include "pi_pico_port.h"
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
+#if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
+#include "hardware/flash.h"
+#include "hardware/sync.h"
+#include "hardware/watchdog.h"
+#include "hardware/regs/addressmap.h"
+#endif
 #include "tusb.h"
 #include <algorithm>
 #include <cstdio>
@@ -12,8 +18,13 @@
 
 extern "C" const uint8_t ogxm_hybrid_payload[HYBRID_IMAGE_SIZE];
 
+#if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
+extern "C" const uint8_t ogxm_hybrid_marker[FLASH_SECTOR_SIZE];
+#endif
+
 namespace {
 bool selected = false;
+bool automatic = false;
 char status[160] = "Installer waiting\r\n";
 uint32_t last_status = 0;
 size_t status_offset = 0;
@@ -61,6 +72,69 @@ void message(const char* text) {
     }
 }
 
+#if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
+// The marker is in its own sector of the installed UF2, not in settings.
+// UF2 installation resets it to pending; the updater only clears four bytes
+// after a verified target image. Never erase this sector from running firmware.
+constexpr size_t completion_offset = 40;
+const volatile uint8_t* marker_bytes() { return ogxm_hybrid_marker; }
+
+bool marker_valid() {
+    const auto* marker = marker_bytes();
+    constexpr char magic[] = "OGXMARK1";
+    constexpr char digest[] = HYBRID_IMAGE_MD5;
+    for (size_t i = 0; i < 8; ++i)
+        if (marker[i] != static_cast<uint8_t>(magic[i])) return false;
+    for (size_t i = 0; i < 32; ++i)
+        if (marker[i + 8] != static_cast<uint8_t>(digest[i])) return false;
+    return true;
+}
+bool marker_done() {
+    if (!marker_valid()) return false;
+    const auto* marker = marker_bytes();
+    for (size_t i = 0; i < 4; ++i)
+        if (marker[completion_offset + i] != 0) return false;
+    return true;
+}
+
+bool mark_done() {
+    if (!marker_valid()) return false;
+    if (marker_done()) return true;
+    const uintptr_t address = reinterpret_cast<uintptr_t>(ogxm_hybrid_marker);
+    if (address < XIP_BASE || (address - XIP_BASE) % FLASH_SECTOR_SIZE != 0 ||
+        address - XIP_BASE > PICO_FLASH_SIZE_BYTES - FLASH_SECTOR_SIZE)
+        return false;
+    alignas(4) uint8_t page[FLASH_PAGE_SIZE];
+    const auto* marker = marker_bytes();
+    for (size_t i = 0; i < sizeof(page); ++i) page[i] = marker[i];
+    std::memset(page + completion_offset, 0, 4);
+    // The installer runs before the hybrid board launches Core1. Stop local
+    // interrupts during the SDK's RAM-resident flash programming call.
+    const uint32_t irq = save_and_disable_interrupts();
+    flash_range_program(static_cast<uint32_t>(address - XIP_BASE), page, sizeof(page));
+    restore_interrupts(irq);
+    return marker_done();
+}
+#endif
+
+[[noreturn]] void success(const char* text) {
+#if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
+    if (!mark_done()) finish("FAIL: ESP32 verified but RP2040 completion marker could not be saved.");
+    if (automatic) {
+        message(text);
+        const auto start = get_absolute_time();
+        while (absolute_time_diff_us(start, get_absolute_time()) < 3000000) {
+            poll_usb();
+            sleep_ms(10);
+        }
+        // Core1 has not started; reboot only after durable completion.
+        watchdog_reboot(0, 0, 0);
+        while (true) tight_loop_contents();
+    }
+#endif
+    finish(text);
+}
+
 [[noreturn]] void fail(const char* stage, esp_loader_error_t err) {
     char line[144];
     std::snprintf(line, sizeof(line), "FAIL: %s (ESP loader error %d). Power-cycle and retry or use manual bridge.",
@@ -95,7 +169,15 @@ void confirm() {
 }
 
 bool hybrid_installer::select(bool modesel_pressed) {
-    if (!modesel_pressed) return false;
+    if (!modesel_pressed) {
+#if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
+        automatic = !marker_done();
+        selected = automatic;
+        return selected;
+#else
+        return false;
+#endif
+    }
     const auto start = get_absolute_time();
     while (!gpio_get(MODE_SEL_PIN)) {
         if (absolute_time_diff_us(start, get_absolute_time()) >= 3000000) {
@@ -111,7 +193,11 @@ bool hybrid_installer::active() { return selected; }
 
 [[noreturn]] void hybrid_installer::run() {
     tud_init(BOARD_TUD_RHPORT);
-    confirm();
+    if (!automatic) confirm();
+    else message("Automatic development installer: checking ESP32 image.");
+#if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
+    if (!marker_valid()) finish("FAIL: invalid UF2 completion marker. No ESP32 flash write.");
+#endif
     message("Checking embedded image...");
     if (crc32(ogxm_hybrid_payload, HYBRID_IMAGE_SIZE) != HYBRID_IMAGE_CRC32)
         finish("FAIL: embedded image CRC mismatch. No ESP32 flash write.");
@@ -148,7 +234,7 @@ bool hybrid_installer::active() { return selected; }
     const auto* digest = reinterpret_cast<const uint8_t*>(HYBRID_IMAGE_MD5);
     err = esp_loader_flash_verify_known_md5(0, HYBRID_IMAGE_SIZE, digest);
     if (err == ESP_LOADER_SUCCESS)
-        finish("PASS: ESP32 image already matches. Power-cycle normally.");
+        success(automatic ? "PASS: ESP32 image already matches. Rebooting normally." : "PASS: ESP32 image already matches. Power-cycle normally.");
     if (err != ESP_LOADER_ERROR_INVALID_MD5) fail("pre-write verification", err);
 
     message("Erasing image sectors. Do not unplug.");
@@ -177,5 +263,5 @@ bool hybrid_installer::active() { return selected; }
     if (err != ESP_LOADER_SUCCESS) fail("post-write verification", err);
     err = esp_loader_flash_finish(false);
     if (err != ESP_LOADER_SUCCESS) fail("flash finish", err);
-    finish("PASS: ESP32 programmed and verified. Power-cycle with MODESEL released.");
+    success("PASS: ESP32 programmed and verified. Boot normally with MODESEL released.");
 }

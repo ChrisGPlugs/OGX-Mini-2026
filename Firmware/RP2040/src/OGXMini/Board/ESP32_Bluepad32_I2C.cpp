@@ -197,6 +197,9 @@ void esp32_bp32_i2c::initialize() {
     hybrid_installer::select(modesel_pressed);
 #endif
     _uart_bridge_mode = (modesel_pressed || update_needed(user_settings));
+#if defined(CONFIG_OGXM_HYBRID_INSTALLER)
+    _uart_bridge_mode = _uart_bridge_mode || hybrid_installer::active();
+#endif
 
     DeviceDriverType driver_type = 
         _uart_bridge_mode ? 

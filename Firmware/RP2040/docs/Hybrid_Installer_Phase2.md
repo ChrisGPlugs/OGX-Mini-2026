@@ -1,19 +1,26 @@
 # DynaMight embedded installer (experimental)
 
 The same UF2 contains normal OGX-Mini RP2040 firmware and the matching
-ESP32 combined binary. Normal firmware does not write the ESP32 at boot.
-This test intentionally carries forward the last ESP32 LiveReportMap build
-(including its unresolved Xbox 1708 issue) so the updater can be validated
-using the known-working PS5 controller.
+ESP32 combined binary. The experimental hybrid workflow now enables the
+dev-only `OGXM_HYBRID_AUTOMATIC_UPDATE` flag (OFF by default for normal builds).
+On first boot after loading the UF2, if MODESEL is released, it enters
+installer mode automatically, verifies the ESP32 image and writes only if
+different. On verified success it records completion in an isolated
+UF2-owned flash sector and reboots normally. Subsequent normal boots do not
+enter the ESP32 bootloader. Failure holds in CDC status until power-cycled;
+a short MODESEL press at boot bypasses the automatic updater for recovery.
+The current diagnostic also fixes the ESP32 WebApp mode allow-list; the
+Xbox 1708 issue remains unresolved.
 
 ## Boot choices
 
-- MODESEL released: normal adapter, no ESP32 flash writes.
+- MODESEL released: dev auto update if the installed UF2 marker is pending;
+  normal adapter once verified. Non-auto builds always run normally.
 - Hold MODESEL briefly on power-up, release **before 3 seconds**:
   existing manual USB/UART bridge, usable for recovery with esptool.
 - Hold MODESEL for at least **3 seconds** on power-up: installer mode.
   Release the button, then press and hold again for one second to confirm.
-  No erase/write until this second deliberate press.
+  No erase/write in manual mode until this second deliberate press.
 
 The installer presents a USB CDC serial port for repeated text status,
 which you can monitor with a serial terminal. DTR/RTS and host line
@@ -30,7 +37,10 @@ writing, green pass, red failure) without relying on the target MCU.
 
 ## Safeguards
 
-- Supported board only, explicit confirmation; no automatic writes.
+- Supported board only. Automatic updates enabled explicitly for dev CI;
+  manual mode requires a second confirmation. A verified UF2 completion marker
+  is separate from user settings; the workflow checks the actual UF2 contains
+  the full image and a fresh marker. No flash-sector erase is used to mark success.
 - Embedded combined BIN gets build-time size/format checks and runtime CRC.
 - Verify exact ESP32 chip type and 4 MiB flash before modifying any sectors.
 - If target image already matches the embedded MD5, skip writes.
@@ -47,19 +57,18 @@ Dependency: [Espressif ESP Serial Flasher v1.9.0](https://github.com/espressif/e
 pinned commit 42ec975a920b813437730c4b968372e3391cf046, Apache-2.0.
 Its license is included with the build artifact.
 
-## Hardware acceptance
+## Hardware acceptance – automatic dev installer
 
-1. Install the hybrid installer UF2 using RP2040 BOOTSEL.
-2. Normal boot without MODESEL: PS5 input continues to work.
-3. Short MODESEL entry: esptool flash-id succeeds (no write).
-4. Long MODESEL entry: no automatic programming; CDC status requests second press.
-5. Confirm update with second deliberate press. Since the current ESP32
-   may already have this exact build, a matching-image PASS is expected.
-6. To test actual writing, use a different known ESP32 companion build and
-   repeat; check programming progress and final verification, then normal
-   boot and PS5 input. Only use a known matched/compatible image.
-7. Repeat: already-matching image is skipped, not rewritten.
-8. Confirm normal power cycle, WebApp access and NeoPixel operation if fitted.
-
-Do not intentionally interrupt a write until the normal write and recovery
-procedures have both been validated.
+1. Install the new hybrid installer UF2 using RP2040 BOOTSEL.
+2. Leave MODESEL released; expect automatic USB CDC updater, progress,
+   verification and a normal reboot. Open serial monitor if needed.
+3. Connect PS5 controller; test normal input and Options + L1 + R1 for
+   three seconds to enter WebApp, then switch back to a controller mode.
+4. Cold boot three times; verify the updater does not run again.
+5. Reinstall the same UF2; ESP32 MD5 should match and writes should be skipped,
+   then normal boot resumes.
+6. Short MODESEL entry: manual esptool flash-id succeeds (no write).
+7. Long MODESEL entry: CDC requests the second confirmation.
+8. Check WebApp build variant reports HybridInstaller-Auto.
+9. Preserve the original verified backup. Do not deliberately interrupt an
+   update until normal write and manual recovery are validated.

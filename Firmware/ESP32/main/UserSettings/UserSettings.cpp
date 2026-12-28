@@ -44,6 +44,8 @@ static constexpr DeviceDriverType VALID_DRIVER_TYPES[] =
     DeviceDriverType::XINPUT,
 
 #endif
+    // The RP2040 supports WebApp mode; do not change the default first entry.
+    DeviceDriverType::WEBAPP,
 };
 
 struct ComboMap { uint32_t combo; DeviceDriverType driver; };

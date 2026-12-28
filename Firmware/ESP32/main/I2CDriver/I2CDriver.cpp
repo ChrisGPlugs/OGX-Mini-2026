@@ -72,6 +72,11 @@ void I2CDriver::read_packet(uint8_t address, std::function<void(const PacketOut&
 }
 #if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
 #include "Board/ExtRgb.h"
+bool I2CDriver::write_diagnostic(const hybrid_wire::Frame& frame) {
+    return task_queue_.try_push([this, frame]() {
+        i2c_write_blocking(0x01, reinterpret_cast<const uint8_t*>(&frame), sizeof(frame));
+    });
+}
 void I2CDriver::exchange_rgb(uint8_t address, bool connected) {
     // One queue entry so unrelated I2C writes cannot split the exchange.
     task_queue_.push([this, address, connected]() {

@@ -603,6 +603,9 @@ project(${FW_NAME} C CXX ASM)
 pico_sdk_init()
 
 add_executable(${FW_NAME} ${SOURCES_BOARD})
+if(OGXM_BOARD STREQUAL "DYNAMIGHT_DVD_DONGLE")
+    target_include_directories(${FW_NAME} PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../Common")
+endif()
 
 # Opt-in, DynaMight-only embedded ESP32 installer. Normal images have no
 # payload, no flasher dependency and retain their original boot behaviour.

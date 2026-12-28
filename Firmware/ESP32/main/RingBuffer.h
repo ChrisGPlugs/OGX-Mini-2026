@@ -32,6 +32,17 @@ public:
         return true;
     }
 
+    // Optional diagnostics must never displace queued gamepad updates.
+    bool try_push(const Type& item)
+    {
+        const size_t head = head_.load(std::memory_order_relaxed);
+        const size_t next = (head + 1) % SIZE;
+        if (next == tail_.load(std::memory_order_acquire)) return false;
+        buffer_[head] = item;
+        head_.store(next, std::memory_order_release);
+        return true;
+    }
+
     bool pop(Type& item)
     {
         size_t tail = tail_.load(std::memory_order_relaxed);

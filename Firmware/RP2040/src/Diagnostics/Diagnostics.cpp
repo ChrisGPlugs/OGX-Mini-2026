@@ -145,6 +145,20 @@ constexpr uint8_t kSessionVersion = 1;
 critical_section_t s_lock;
 bool s_lock_ready = false;
 BoardInfo s_info{};
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+struct HybridSnapshot {
+    bool seen = false;
+    uint32_t received_ms = 0, connected_ms = 0;
+    hybrid_wire::Status status{};
+    hybrid_wire::Name name{};
+    hybrid_wire::Version version{};
+    char commit[41]{};
+};
+HybridSnapshot s_hybrid{};
+bool hybrid_fresh(uint32_t now) {
+    return s_hybrid.seen && now - s_hybrid.received_ms < 2500;
+}
+#endif
 /* Kept across reboots that keep the RAM (see init()). On the device it sits in the SDK's
  * .uninitialized_data section, which the C runtime never clears. */
 #if defined(PICO_ON_DEVICE) && PICO_ON_DEVICE
@@ -821,6 +835,64 @@ void write_session(Writer& w, const Session& p)
 
 } // namespace
 
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+void hybrid_frame(const hybrid_wire::Frame& frame, uint32_t now_ms)
+{
+    using namespace hybrid_wire;
+    if (frame.length != sizeof(Frame) || frame.id != packet_id || frame.protocol != version) return;
+    // Event formatting is outside the diagnostics lock.
+    if (frame.kind == EVENT) {
+        const auto e = get<hybrid_wire::Event>(frame);
+        static const char* labels[] = {"unknown", "connected", "ready", "disconnected",
+            "security", "report map", "Xbox command", "early params", "PnP"};
+        const char* label = e.code < sizeof(labels)/sizeof(labels[0]) ? labels[e.code] : labels[0];
+        if (e.code == PNP || e.code == CONNECTED || e.code == READY_EVENT || e.code == DISCONNECTED)
+            event(now_ms, "ESP32 %s h=%04x %04x:%04x seq=%lu", label, e.handle, e.vid, e.pid, (unsigned long)e.seq);
+        else
+            event(now_ms, "ESP32 %s h=%04x st=%u rc=%d detail=%u seq=%lu",
+                label, e.handle, e.stage, int(e.status), e.detail, (unsigned long)e.seq);
+        return;
+    }
+    Lock l;
+    auto& s = s_hybrid;
+    switch (frame.kind) {
+        case STATUS: {
+            const auto next = get<Status>(frame);
+            if (next.state > READY || next.link > 2) return;
+            if (!s.seen || next.uptime_ms < s.status.uptime_ms || next.generation != s.status.generation) {
+                s.name = Name{};
+                s.connected_ms = now_ms;
+            }
+            s.status = next;
+            s.received_ms = now_ms;
+            s.seen = true;
+            break;
+        }
+        case NAME:
+            s.name = get<Name>(frame);
+            s.name.text[sizeof(s.name.text)-1] = 0;
+            break;
+        case COMMIT: {
+            static constexpr char hex[] = "0123456789abcdef";
+            bool nonzero = false;
+            for (size_t i = 0; i < 20; ++i) {
+                nonzero |= frame.data[i] != 0;
+                s.commit[2*i] = hex[frame.data[i] >> 4];
+                s.commit[2*i+1] = hex[frame.data[i] & 15];
+            }
+            s.commit[40] = 0;
+            if (!nonzero) std::strcpy(s.commit, "unknown");
+            break;
+        }
+        case VERSION:
+            s.version = get<Version>(frame);
+            s.version.text[sizeof(s.version.text)-1] = 0;
+            break;
+        default: break;
+    }
+}
+#endif
+
 size_t report_json(char* out, size_t out_len, uint32_t now_ms)
 {
     if (!out || out_len == 0) return 0;
@@ -851,6 +923,21 @@ size_t report_json(char* out, size_t out_len, uint32_t now_ms)
           s_usb_configured ? "true" : "false", s_usb_suspended ? "true" : "false",
           static_cast<unsigned long>(s_usb_sent), static_cast<unsigned long>(s_usb_sent_rate));
 
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+    const bool fresh = hybrid_fresh(now_ms);
+    const auto& hs = s_hybrid.status;
+    w.raw(",\"esp32\":{\"telemetry_available\":%s,\"protocol\":%u", fresh ? "true" : "false", hybrid_wire::version);
+    if (s_hybrid.commit[0]) w.key_str("git_commit", s_hybrid.commit);
+    if (s_hybrid.version.text[0]) {
+        w.key_str("firmware", s_hybrid.version.text);
+        w.raw(",\"reset_reason_code\":%u", s_hybrid.version.reset_reason);
+    }
+    if (fresh) {
+        w.raw(",\"uptime_ms\":%lu", (unsigned long)hs.uptime_ms);
+        w.key_str("connection_state", hs.state == hybrid_wire::READY ? "ready" : hs.state == hybrid_wire::LINK ? "link_connected" : "disconnected");
+    }
+    w.raw("}");
+#endif
     w.raw(",\"controllers\":[");
     bool first = true;
     for (size_t i = 0; i < kSlots; ++i) {
@@ -883,6 +970,24 @@ size_t report_json(char* out, size_t out_len, uint32_t now_ms)
         w.raw("}");
     }
 
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+    if (fresh && hs.state != hybrid_wire::NONE) {
+        const char* name = s_hybrid.name.generation == hs.generation && s_hybrid.name.text[0]
+            ? s_hybrid.name.text : "ESP32 Bluetooth controller";
+        w.raw(first ? "{\"slot\":0" : ",{\"slot\":0");
+        w.key_str("name", name);
+        w.key_str("source", "ESP32");
+        w.key_str("state", hs.state == hybrid_wire::READY ? "ready" : "link_connected");
+        w.raw(",\"vid\":\"%04x\",\"pid\":\"%04x\",\"type\":%u", hs.vid, hs.pid, hs.controller_type);
+        w.key_str("link", hs.link == 2 ? "LE" : hs.link == 1 ? "Classic" : "unknown");
+        w.raw(",\"reports\":%lu,\"reports_per_s\":%u,\"max_gap_ms_since_connect\":%u,\"connected_s\":%lu",
+            (unsigned long)hs.reports, hs.reports_per_s, hs.max_gap_ms,
+            (unsigned long)((now_ms - s_hybrid.connected_ms) / 1000));
+        if (hs.report_age_ms != 0xffffffffu) w.raw(",\"last_report_age_ms\":%lu", (unsigned long)hs.report_age_ms);
+        if (hs.battery) w.raw(",\"battery_pct\":%u", unsigned(hs.battery) * 100 / 255);
+        w.raw("}");
+    }
+#endif
     w.raw("],\"wired_controllers\":[");
     first = true;
     for (const auto& u : s_usb) {
@@ -975,6 +1080,9 @@ void reset_for_tests()
 {
     Lock l;
     s_info = BoardInfo{};
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+    s_hybrid = HybridSnapshot{};
+#endif
     std::memset(&s_p, 0, sizeof(s_p));
     s_last_crash = CrashInfo{};
     s_last_crash_valid = s_last_crash_previous_boot = false;

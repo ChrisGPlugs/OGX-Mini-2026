@@ -29,7 +29,8 @@ enum class PacketID : uint8_t {
     SET_PAD, 
     GET_PAD, 
     SET_DRIVER,
-    RGB_STATUS = 4
+    RGB_STATUS = 4,
+    DIAGNOSTICS = 5
 };
 
 #pragma pack(push, 1)
@@ -61,6 +62,26 @@ static bool _uart_bridge_mode = false;
 #if defined(CONFIG_EN_RGB_REMOTE)
 static std::atomic<bool> rgb_connected{false};
 static std::atomic<uint32_t> rgb_last_status_ms{0};
+// One producer (Core1 I2C IRQ), one consumer (Core0). No diagnostic JSON or
+// event formatting inside the I2C IRQ; dropping telemetry never blocks input.
+static hybrid_wire::Frame diag_queue[16];
+static std::atomic<uint32_t> diag_head{0}, diag_tail{0};
+static void enqueue_diagnostic(const PacketIn& packet) {
+    const auto head = diag_head.load(std::memory_order_relaxed);
+    const auto next = (head + 1) % 16;
+    if (next == diag_tail.load(std::memory_order_acquire)) return;
+    std::memcpy(&diag_queue[head], &packet, sizeof(packet));
+    diag_head.store(next, std::memory_order_release);
+}
+static void poll_diagnostics(uint32_t now) {
+    for (unsigned i = 0; i < 16; ++i) {
+        const auto tail = diag_tail.load(std::memory_order_relaxed);
+        if (tail == diag_head.load(std::memory_order_acquire)) break;
+        const auto frame = diag_queue[tail];
+        diag_tail.store((tail + 1) % 16, std::memory_order_release);
+        diag::hybrid_frame(frame, now);
+    }
+}
 #endif
 
 static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
@@ -88,6 +109,10 @@ static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
                     }
                     break;
 #if defined(CONFIG_EN_RGB_REMOTE)
+                case PacketID::DIAGNOSTICS:
+                    if (count == sizeof(PacketIn) && packet_in.packet_len == sizeof(PacketIn))
+                        enqueue_diagnostic(packet_in);
+                    break;
                 case PacketID::RGB_STATUS:
                     if (count == sizeof(PacketIn) && packet_in.packet_len == sizeof(PacketIn)) {
                         rgb_last_status_ms.store(board_api::ms_since_boot(), std::memory_order_relaxed);
@@ -234,6 +259,7 @@ void esp32_bp32_i2c::run() {
         TaskQueue::Core0::process_tasks();
 #if defined(CONFIG_EN_RGB_REMOTE)
         const uint32_t now = board_api::ms_since_boot();
+        poll_diagnostics(now);
         if (now - last_rgb_ms >= rgb_status::poll_ms) {
             last_rgb_ms = now;
             const bool connected = rgb_connected.load(std::memory_order_relaxed) &&

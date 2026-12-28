@@ -9,6 +9,9 @@
 #include "sdkconfig.h"
 #include "RingBuffer.h"
 #include "UserSettings/DeviceDriverTypes.h"
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+#include "HybridDiagWire.h"
+#endif
 
 class I2CDriver 
 {
@@ -66,6 +69,7 @@ public:
     void read_packet(uint8_t address, std::function<void(const PacketOut&)> callback);
 #if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
     void exchange_rgb(uint8_t address, bool connected);
+    bool write_diagnostic(const hybrid_wire::Frame& frame);
 #endif
 
 private:

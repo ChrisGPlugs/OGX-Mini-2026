@@ -9,6 +9,7 @@
 #include "Board/ExtRgb.h"
 #include "BTManager/BTManager.h"
 #include "BLEServer/BLEServer.h"
+#include "BTManager/HybridDiagnostics.h"
 
 void BTManager::run_task()
 {
@@ -118,6 +119,9 @@ void BTManager::check_led_cb(btstack_timer_source *ts)
         }
     }
 
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    hybrid_diag::publish(get_instance().i2c_driver_);
+#endif
     btstack_run_loop_set_timer(ts, LED_TIME_MS);
     btstack_run_loop_add_timer(ts);
 }

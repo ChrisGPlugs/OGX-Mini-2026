@@ -3,6 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+#include "HybridDiagWire.h"
+#endif
 
 /*  Diagnostics: what a user can send without a serial adapter.
  *
@@ -138,6 +141,10 @@ namespace diag {
     size_t take_replaced_session(uint8_t* out, size_t out_len);
     void mark_session_stored();
     void set_stored_session(const uint8_t* data, size_t len);
+
+    #if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+    void hybrid_frame(const hybrid_wire::Frame& frame, uint32_t now_ms);
+    #endif
 
     // JSON report. Returns the length written (always NUL-terminated, truncated if needed).
     size_t report_json(char* out, size_t out_len, uint32_t now_ms);

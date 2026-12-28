@@ -6,6 +6,7 @@
 #include "Board/ogxm_log.h"
 #include "BTManager/BTManager.h"
 #include "BLEServer/BLEServer.h"
+#include "BTManager/HybridDiagnostics.h"
 
 void BTManager::init(int argc, const char** arg_V) 
 {
@@ -30,6 +31,9 @@ uni_error_t BTManager::device_discovered_cb(bd_addr_t addr, const char* name, ui
 
 void BTManager::device_connected_cb(uni_hid_device_t* device) 
 {
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    hybrid_diag::connected(device);
+#endif
     OGXM_LOG("BP32: Device connected, addr:  %p, index: %i\n", device, uni_hid_device_get_idx_for_instance(device));
 }
 
@@ -40,6 +44,9 @@ void BTManager::device_disconnected_cb(uni_hid_device_t* device)
     {
         return;
     }
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    hybrid_diag::disconnected(device);
+#endif
     manage_connection(static_cast<uint8_t>(idx), false);
 }
 
@@ -50,6 +57,9 @@ uni_error_t BTManager::device_ready_cb(uni_hid_device_t* device)
     {
         return UNI_ERROR_IGNORE_DEVICE;
     }
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    hybrid_diag::ready(device);
+#endif
     manage_connection(static_cast<uint8_t>(idx), true);
     return UNI_ERROR_SUCCESS;
 }
@@ -65,6 +75,9 @@ void BTManager::controller_data_cb(uni_hid_device_t* bp_device, uni_controller_t
 
     int idx = uni_hid_device_get_idx_for_instance(bp_device);
     uni_gamepad_t *uni_gp = &controller->gamepad;
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    hybrid_diag::battery(bp_device, controller->battery);
+#endif
 
     if (idx < 0 || idx >= MAX_GAMEPADS || std::memcmp(uni_gp, &prev_uni_gps[idx], sizeof(uni_gamepad_t)) == 0)
     {

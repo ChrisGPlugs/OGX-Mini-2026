@@ -41,16 +41,16 @@ jobs:
           commands = json.loads(Path("build-dynamight-esp32/compile_commands.json").read_text())
           le = [c for c in commands if Path(c["file"]).name == "uni_bt_le.c"]
           assert le, "Bluepad32 LE source not compiled"
-          assert all("-DESP_PLATFORM" in c.get("command", " ".join(c.get("arguments", []))) for c in le), "ESP_PLATFORM missing: live report-map test would not be active"
-          print("ESP32 live report-map platform guard verified")
+          assert all("-DESP_PLATFORM" in c.get("command", " ".join(c.get("arguments", []))) for c in le), "ESP_PLATFORM missing: Xbox early parameter negotiation would not be active"
+          print("ESP32 live report-map and early parameter platform guard verified")
           PY
           test -s output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
           mv output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin \
-            "output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-LiveReportMap-${GITHUB_SHA:0:7}.combined.bin"
+            "output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-EarlyParams-${GITHUB_SHA:0:7}.combined.bin"
           echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@v4
         with:
-          name: esp32-DYNAMIGHT-LiveReportMap-${{ env.short_sha }}
+          name: esp32-DYNAMIGHT-EarlyParams-${{ env.short_sha }}
           path: output/*.combined.bin
           if-no-files-found: error
 
@@ -87,13 +87,13 @@ jobs:
       - name: Download matched ESP32 image
         uses: actions/download-artifact@v4
         with:
-          pattern: esp32-DYNAMIGHT-LiveReportMap-*
+          pattern: esp32-DYNAMIGHT-EarlyParams-*
           path: matched
           merge-multiple: true
       - name: Build embedded installer
         run: |
           set -euo pipefail
-          IMAGE="$GITHUB_WORKSPACE/matched/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-LiveReportMap-${GITHUB_SHA:0:7}.combined.bin"
+          IMAGE="$GITHUB_WORKSPACE/matched/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-EarlyParams-${GITHUB_SHA:0:7}.combined.bin"
           test -s "$IMAGE"
           cmake -S Firmware/RP2040 -B build-installer -G Ninja \
             -DPICO_SDK_PATH="$GITHUB_WORKSPACE/Firmware/external/pico-sdk" \

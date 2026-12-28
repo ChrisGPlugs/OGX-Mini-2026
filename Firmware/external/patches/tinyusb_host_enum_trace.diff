@@ -1,0 +1,38 @@
+--- a/src/host/usbh.c
++++ b/src/host/usbh.c
+@@ -1329,8 +1329,15 @@
+ static bool _parse_configuration_descriptor (uint8_t dev_addr, tusb_desc_configuration_t const* desc_cfg);
+ static void enum_full_complete(void);
+ 
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++extern void ogxm_pio_trace(uint8_t kind, uint8_t a, uint8_t b, uint8_t c);
++#endif
++
+ // process device enumeration
+ static void process_enumeration(tuh_xfer_t* xfer) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++  ogxm_pio_trace(5, xfer->daddr, (uint8_t)xfer->user_data, (uint8_t)xfer->result);
++#endif
+   // Retry a few times with transfers in enumeration since device can be unstable when starting up
+   enum {
+     ATTEMPT_COUNT_MAX = 3,
+@@ -1542,6 +1549,9 @@
+ 
+   if (_dev0.hub_addr == 0) {
+     // connected directly to roothub
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ogxm_pio_trace(3, _dev0.rhport, 0, 0);
++#endif
+     hcd_port_reset(_dev0.rhport);
+ 
+     // Since we are in middle of rhport reset, frame number is not available yet.
+@@ -1549,6 +1559,9 @@
+     tusb_time_delay_ms_api(ENUM_RESET_DELAY_MS);
+ 
+     hcd_port_reset_end(_dev0.rhport);
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ogxm_pio_trace(4, _dev0.rhport, 0, 0);
++#endif
+ 
+     // wait until device connection is stable TODO non blocking
+     tusb_time_delay_ms_api(ENUM_DEBOUNCING_DELAY_MS);

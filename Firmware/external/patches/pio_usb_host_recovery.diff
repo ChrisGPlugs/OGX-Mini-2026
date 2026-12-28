@@ -1,0 +1,158 @@
+--- a/src/pio_usb_host.c
++++ b/src/pio_usb_host.c
+@@ -14,6 +14,17 @@
+ #include "hardware/sync.h"
+ #include "hardware/pio.h"
+ #include "hardware/gpio.h"
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++#include "hardware/dma.h"
++#include "pico/multicore.h"
++#include "pico/time.h"
++extern void ogxm_pio_trace(uint8_t kind, uint8_t a, uint8_t b, uint8_t c);
++static volatile bool ogxm_timer_owned;
++static volatile bool ogxm_frame_busy;
++static bool ogxm_claimed;
++static uint ogxm_owner_core;
++static uint64_t ogxm_last_frame_us;
++#endif
+ 
+ #include "pio_usb.h"
+ #include "pio_usb_ll.h"
+@@ -64,6 +75,13 @@
+ 
+   pio_usb_bus_init(pp, c, root);
+   root->mode = PIO_USB_MODE_HOST;
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++  ogxm_claimed = true;
++  ogxm_owner_core = get_core_num();
++  ogxm_frame_busy = false;
++  ogxm_timer_owned = false;
++  ogxm_last_frame_us = 0;
++#endif
+ 
+   float const cpu_freq = (float)clock_get_hz(clk_sys);
+   pio_calculate_clkdiv_from_float(cpu_freq / 48000000,
+@@ -222,6 +240,9 @@
+       port->connected = false;
+       port->suspended = true;
+       port->ints |= PIO_USB_INTS_DISCONNECT_BITS;
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ogxm_pio_trace(2, (uint8_t)(port - PIO_USB_ROOT_PORT(0)), 0, 0);
++#endif
+ 
+       // failed/retired all queuing transfer in this root
+       uint8_t root_idx = port - PIO_USB_ROOT_PORT(0);
+@@ -246,7 +267,11 @@
+ static int usb_in_transaction(pio_port_t *pp, endpoint_t *ep);
+ static int usb_out_transaction(pio_port_t *pp, endpoint_t *ep);
+ 
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++static void __not_in_flash_func(ogxm_pio_frame_impl)(void) {
++#else
+ void __not_in_flash_func(pio_usb_host_frame)(void) {
++#endif
+   if (!timer_active) {
+     return;
+   }
+@@ -326,6 +351,9 @@
+         root->connected = true;
+         root->suspended = true; // need a bus reset before operating
+         root->ints |= PIO_USB_INTS_CONNECT_BITS;
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++        ogxm_pio_trace(1, (uint8_t)root_idx, (uint8_t)line_state, 0);
++#endif
+       }
+     }
+   }
+@@ -347,6 +375,91 @@
+       pio_usb_ll_encode_tx_data(sof_packet, sizeof(sof_packet), sof_packet_encoded);
+ }
+ 
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++// Timer is the sole frame owner while active. In polling fallback, manual
++// driver service calls share the same guard and cannot flood PIO with SOFs.
++void ogxm_pio_set_timer_owned(bool owned) {
++  ogxm_timer_owned = owned;
++  ogxm_last_frame_us = 0;
++}
++
++static void __not_in_flash_func(ogxm_pio_run_frame)(bool scheduler) {
++  if (!timer_active || !ogxm_claimed || get_core_num() != ogxm_owner_core) return;
++  uint32_t irq = save_and_disable_interrupts();
++  if (ogxm_frame_busy || (ogxm_timer_owned && !scheduler)) {
++    restore_interrupts(irq);
++    return;
++  }
++  uint64_t now = time_us_64();
++  if (!ogxm_timer_owned && ogxm_last_frame_us && now - ogxm_last_frame_us < 1000) {
++    restore_interrupts(irq);
++    return;
++  }
++  ogxm_last_frame_us = now;
++  ogxm_frame_busy = true;
++  restore_interrupts(irq);
++  ogxm_pio_frame_impl();
++  irq = save_and_disable_interrupts();
++  ogxm_frame_busy = false;
++  restore_interrupts(irq);
++}
++
++void __not_in_flash_func(pio_usb_host_frame)(void) {
++  ogxm_pio_run_frame(false);
++}
++
++void __not_in_flash_func(ogxm_pio_host_tick)(void) {
++  ogxm_pio_run_frame(true);
++}
++
++// Called only by the host-owning core after the external SOF timer has
++// stopped and TinyUSB has deinitialized. Release precisely the allocations
++// made by pio_usb_bus_init; never call the blocking pio_usb_host_stop API
++// (its internal alarm was deliberately disabled).
++bool ogxm_pio_release_host(void) {
++  if (!ogxm_claimed || ogxm_frame_busy || get_core_num() != ogxm_owner_core) return false;
++  timer_active = false;
++  ogxm_timer_owned = false;
++  pio_port_t *pp = PIO_USB_PIO_PORT(0);
++  root_port_t *root = PIO_USB_ROOT_PORT(0);
++  dma_channel_abort(pp->tx_ch);
++  pio_sm_set_enabled(pp->pio_usb_tx, pp->sm_tx, false);
++  pio_sm_set_enabled(pp->pio_usb_rx, pp->sm_rx, false);
++  pio_sm_set_enabled(pp->pio_usb_rx, pp->sm_eop, false);
++  pio_sm_clear_fifos(pp->pio_usb_tx, pp->sm_tx);
++  pio_sm_clear_fifos(pp->pio_usb_rx, pp->sm_rx);
++  pio_sm_clear_fifos(pp->pio_usb_rx, pp->sm_eop);
++  pio_remove_program(pp->pio_usb_tx, pp->fs_tx_program, pp->offset_tx);
++  pio_remove_program(pp->pio_usb_rx, pp->debug_pin_rx < 0 ? &usb_nrzi_decoder_program :
++                      &usb_nrzi_decoder_debug_program, pp->offset_rx);
++  pio_remove_program(pp->pio_usb_rx, pp->debug_pin_eop < 0 ? &usb_edge_detector_program :
++                      &usb_edge_detector_debug_program, pp->offset_eop);
++  pio_sm_unclaim(pp->pio_usb_tx, pp->sm_tx);
++  pio_sm_unclaim(pp->pio_usb_rx, pp->sm_rx);
++  pio_sm_unclaim(pp->pio_usb_rx, pp->sm_eop);
++  dma_channel_unclaim(pp->tx_ch);
++  const uint pins[] = {root->pin_dp, root->pin_dm};
++  for (uint i = 0; i < 2; ++i) {
++    gpio_init(pins[i]);
++    gpio_set_oeover(pins[i], GPIO_OVERRIDE_NORMAL);
++    gpio_set_outover(pins[i], GPIO_OVERRIDE_NORMAL);
++    gpio_set_dir(pins[i], GPIO_IN);
++    gpio_pull_down(pins[i]);
++  }
++  memset(pio_usb_ep_pool, 0, sizeof(pio_usb_ep_pool));
++  memset(pio_usb_device, 0, sizeof(pio_usb_device));
++  memset(pio_usb_root_port, 0, sizeof(pio_usb_root_port));
++  memset(pp, 0, sizeof(*pp));
++  sof_count = 0;
++  sof_packet[2] = 0;
++  sof_packet[3] = 0x10;
++  cancel_timer_flag = false;
++  start_timer_flag = false;
++  ogxm_claimed = false;
++  return true;
++}
++#endif
++
+ static bool __no_inline_not_in_flash_func(sof_timer)(repeating_timer_t *_rt) {
+   (void)_rt;
+ 

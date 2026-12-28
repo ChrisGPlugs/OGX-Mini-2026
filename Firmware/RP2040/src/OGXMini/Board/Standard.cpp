@@ -7,7 +7,15 @@
 #include <atomic>
 #if (OGXM_BOARD == RP2350_USB_A)
 #include <hardware/gpio.h>
+#include <hardware/sync.h>
+#include <hardware/timer.h>
 #include "Diagnostics/Diagnostics.h"
+#include "USBHost/PioHostRecoveryPolicy.h"
+extern "C" {
+void ogxm_pio_set_timer_owned(bool owned);
+void ogxm_pio_host_tick(void);
+bool ogxm_pio_release_host(void);
+}
 #endif
 
 #include "tusb.h"
@@ -36,6 +44,10 @@ Gamepad _gamepads[MAX_GAMEPADS];
 
 static repeating_timer_t s_pio_usb_sof_timer;
 static bool s_pio_usb_sof_hw_timer = false;
+#if (OGXM_BOARD == RP2350_USB_A)
+static absolute_time_t s_pio_next_frame;
+static alarm_pool_t* s_pio_owner_pool = nullptr;
+#endif
 /** Set during intentional mode-change reboot so host_mounted(false) does not queue a second teardown. */
 static std::atomic<bool> s_driver_reboot_pending{false};
 /** Debounce transient PIO USB umount before tearing down the USB device stack. */
@@ -48,11 +60,18 @@ static void pio_usb_sof_timer_stop() {
     }
     cancel_repeating_timer(&s_pio_usb_sof_timer);
     s_pio_usb_sof_hw_timer = false;
+#if (OGXM_BOARD == RP2350_USB_A)
+    ogxm_pio_set_timer_owned(false);
+#endif
 }
 
 static bool pio_usb_sof_timer_cb(repeating_timer_t* rt) {
     (void)rt;
+#if (OGXM_BOARD == RP2350_USB_A)
+    ogxm_pio_host_tick();
+#else
     pio_usb_host_frame();
+#endif
     return true;
 }
 
@@ -60,9 +79,27 @@ static void pio_usb_sof_timer_start() {
     if (s_pio_usb_sof_hw_timer) {
         return;
     }
+#if (OGXM_BOARD == RP2350_USB_A)
+    // SDK's default alarm pool normally belongs to Core0, even when the
+    // timer is created by Core1. TaskQueue uses alarms 0 and 1; the PIO USB
+    // library normally uses 2 and the SDK default pool uses 3. Create a
+    // dedicated pool on the actual host-owning core, once per boot.
+    if (!s_pio_owner_pool && !hardware_alarm_is_claimed(2)) {
+        s_pio_owner_pool = alarm_pool_create(2, 1);
+    }
+    ogxm_pio_set_timer_owned(true);
+    if (s_pio_owner_pool && alarm_pool_add_repeating_timer_us(s_pio_owner_pool,
+            -1000, pio_usb_sof_timer_cb, nullptr, &s_pio_usb_sof_timer)) {
+        s_pio_usb_sof_hw_timer = true;
+    } else {
+        ogxm_pio_set_timer_owned(false);
+        s_pio_next_frame = get_absolute_time();
+    }
+#else
     if (add_repeating_timer_us(-1000, pio_usb_sof_timer_cb, nullptr, &s_pio_usb_sof_timer)) {
         s_pio_usb_sof_hw_timer = true;
     }
+#endif
 }
 
 /** PIO USB has no hardware SOF; run pio_usb_host_frame() at ~1 kHz or IN/OUT transfers stall. */
@@ -70,6 +107,13 @@ static void pio_usb_sof_service_due_frames() {
     if (s_pio_usb_sof_hw_timer) {
         return;
     }
+#if (OGXM_BOARD == RP2350_USB_A)
+    const absolute_time_t now = get_absolute_time();
+    if (absolute_time_diff_us(s_pio_next_frame, now) >= 0) {
+        ogxm_pio_host_tick();
+        s_pio_next_frame = delayed_by_us(now, 1000);
+    }
+#else
     static absolute_time_t next_pio_frame;
     static bool next_inited = false;
     if (!next_inited) {
@@ -82,6 +126,7 @@ static void pio_usb_sof_service_due_frames() {
         next_pio_frame = delayed_by_us(next_pio_frame, 1000);
         now = get_absolute_time();
     }
+#endif
 }
 
 #if (OGXM_BOARD == RP2350_USB_A)
@@ -112,33 +157,72 @@ static void wait_for_host_attach(bool service_core0) {
     }
 }
 
-struct HostMountObservation {
-    uint32_t started = 0;
-    bool seen = false;
-    bool timeout_logged = false;
+// IRQ/task producers run on the host-owning core. Defer diagnostic formatting
+// until after tuh_task(); never enter the diagnostics mutex from the SOF IRQ.
+struct PioTraceRecord {
+    uint32_t ms;
+    uint8_t kind, a, b, c;
+};
+static constexpr uint8_t PIO_TRACE_CAPACITY = 32;
+static PioTraceRecord s_pio_trace[PIO_TRACE_CAPACITY];
+static uint8_t s_trace_read = 0, s_trace_write = 0;
+static uint32_t s_trace_dropped = 0;
+static PioHostRecoveryPolicy s_recovery;
+static bool s_recovery_host_alive = false;
 
-    void poll(HostManager& manager) {
-        const uint32_t now = board_api::ms_since_boot();
-        if (manager.any_mounted()) {
-            if (!seen) {
-                diag::event(now, "USB host pad mounted");
-                seen = true;
-            }
+extern "C" void ogxm_pio_trace(uint8_t kind, uint8_t a, uint8_t b, uint8_t c) {
+    const uint32_t irq = save_and_disable_interrupts();
+    const uint8_t next = (s_trace_write + 1) % PIO_TRACE_CAPACITY;
+    if (next != s_trace_read) {
+        s_pio_trace[s_trace_write] = {board_api::ms_since_boot(), kind, a, b, c};
+        s_trace_write = next;
+    } else {
+        ++s_trace_dropped;
+    }
+    restore_interrupts(irq);
+}
+
+static void drain_pio_trace() {
+    while (true) {
+        const uint32_t irq = save_and_disable_interrupts();
+        if (s_trace_read == s_trace_write) {
+            const uint32_t dropped = s_trace_dropped;
+            s_trace_dropped = 0;
+            restore_interrupts(irq);
+            if (dropped) diag::event(board_api::ms_since_boot(), "PIO trace dropped %lu",
+                static_cast<unsigned long>(dropped));
             return;
         }
-        if (seen) {
-            seen = false;
-            timeout_logged = false;
-            started = now;
-        }
-        if (!timeout_logged && now - started >= 2500) {
-            diag::event(now, "USB host no pad after 2500ms");
-            timeout_logged = true;
+        const PioTraceRecord r = s_pio_trace[s_trace_read];
+        s_trace_read = (s_trace_read + 1) % PIO_TRACE_CAPACITY;
+        restore_interrupts(irq);
+        switch (r.kind) {
+            case 1:
+                s_recovery.attach(r.ms);
+                diag::event(r.ms, "PIO attach port %u line %u", unsigned(r.a), unsigned(r.b));
+                break;
+            case 2:
+                s_recovery.remove();
+                diag::event(r.ms, "PIO detach port %u", unsigned(r.a));
+                break;
+            case 3: diag::event(r.ms, "PIO bus reset start %u", unsigned(r.a)); break;
+            case 4: diag::event(r.ms, "PIO bus reset end %u", unsigned(r.a)); break;
+            case 5:
+                diag::event(r.ms, "USB enum addr %u step %u result %u",
+                    unsigned(r.a), unsigned(r.b), unsigned(r.c));
+                break;
+            default: break;
         }
     }
-};
+}
 
-static HostMountObservation s_host_mount_observation;
+static bool any_configured_host_device() {
+    if (!tuh_inited()) return false;
+    for (unsigned addr = 1; addr <= CFG_TUH_DEVICE_MAX + CFG_TUH_HUB; ++addr) {
+        if (tuh_mounted(static_cast<uint8_t>(addr))) return true;
+    }
+    return false;
+}
 #endif
 
 static void configure_pio_usb_host() {
@@ -151,9 +235,72 @@ static void pio_usb_host_loop_tick() {
     pio_usb_sof_service_due_frames();
     tuh_task();
 #if (OGXM_BOARD == RP2350_USB_A)
-    s_host_mount_observation.poll(HostManager::get_instance());
+    drain_pio_trace();
 #endif
 }
+
+#if (OGXM_BOARD == RP2350_USB_A)
+static bool start_recovery_host() {
+    configure_pio_usb_host();
+    board_api_usbh::suspend_line_irq();
+    const bool ok = tuh_init(BOARD_TUH_RHPORT);
+    diag::event(board_api::ms_since_boot(), "USB host init %s", ok ? "OK" : "failed");
+    if (ok) {
+        pio_usb_sof_timer_start();
+        diag::event(board_api::ms_since_boot(), "USB SOF %s", s_pio_usb_sof_hw_timer ? "timer" : "loop");
+    }
+    return ok;
+}
+
+static void poll_pio_host_recovery(HostManager& manager) {
+    drain_pio_trace();
+    if (!s_recovery_host_alive || s_driver_reboot_pending.load()) return;
+    if (manager.any_mounted() || any_configured_host_device()) {
+        if (s_recovery.waiting || s_recovery.retries)
+            diag::event(board_api::ms_since_boot(), "PIO configuration reached");
+        s_recovery.configured();
+        return;
+    }
+    const uint32_t now = board_api::ms_since_boot();
+    if (!s_recovery.due(now)) return;
+    if (!s_recovery.begin_retry(now)) {
+        diag::event(now, "PIO recovery limit reached");
+        return;
+    }
+    diag::event(now, "PIO recovery attempt %u/2", unsigned(s_recovery.retries));
+    // Same owner core, outside all TinyUSB callbacks. No configured device
+    // is present: do not disturb a mounted or quietly idle controller.
+    pio_usb_sof_timer_stop();
+    if (!tuh_deinit(BOARD_TUH_RHPORT) || !ogxm_pio_release_host()) {
+        diag::event(board_api::ms_since_boot(), "PIO recovery release failed");
+        s_recovery_host_alive = false;
+        return;
+    }
+    diag::event(board_api::ms_since_boot(), "PIO DMA and SM released");
+    sleep_ms(50);
+    // Wait for stable idle while PIO is not driving the bus, but don't block
+    // indefinitely if the user unplugged during recovery.
+    uint32_t wait_start = board_api::ms_since_boot();
+    uint32_t high_start = wait_start;
+    bool high = false, stable = false;
+    while (board_api::ms_since_boot() - wait_start < 250) {
+        const uint32_t t = board_api::ms_since_boot();
+        if (gpio_get(PIO_USB_DP_PIN) || gpio_get(PIO_USB_DP_PIN + 1)) {
+            if (!high) { high = true; high_start = t; }
+            if (t - high_start >= 40) { stable = true; break; }
+        } else {
+            high = false;
+        }
+        sleep_ms(5);
+    }
+    s_recovery_host_alive = start_recovery_host();
+    if (s_recovery_host_alive && stable) {
+        s_recovery.attach(board_api::ms_since_boot());
+    } else {
+        s_recovery.remove(); // no device: wait for a future real attach
+    }
+}
+#endif
 
 namespace board_api_usbh {
 
@@ -193,22 +340,14 @@ void core1_task() {
     }
 #endif
 
+#if (OGXM_BOARD == RP2350_USB_A)
+    s_recovery_host_alive = start_recovery_host();
+    if (s_recovery_host_alive) s_recovery.attach(board_api::ms_since_boot());
+#else
     configure_pio_usb_host();
     board_api_usbh::suspend_line_irq();
-#if (OGXM_BOARD == RP2350_USB_A)
-    const bool host_started = tuh_init(BOARD_TUH_RHPORT);
-    diag::event(board_api::ms_since_boot(), "USB host init %s", host_started ? "OK" : "failed");
-    if (!host_started) {
-        // Do not service an uninitialized PIO host. Preserve WebApp if active.
-        while (true) { sleep_ms(100); }
-    }
-    s_host_mount_observation.started = board_api::ms_since_boot();
-#else
     tuh_init(BOARD_TUH_RHPORT);
-#endif
     pio_usb_sof_timer_start();
-#if (OGXM_BOARD == RP2350_USB_A)
-    diag::event(board_api::ms_since_boot(), "USB SOF %s", s_pio_usb_sof_hw_timer ? "timer" : "loop");
 #endif
 
     uint32_t tid_feedback = TaskQueue::Core1::get_new_task_id();
@@ -218,11 +357,17 @@ void core1_task() {
     });
 
     while (true) {
+#if (OGXM_BOARD == RP2350_USB_A)
+        if (!s_recovery_host_alive) {
+            sleep_ms(100);
+            continue;
+        }
+#endif
         pio_usb_sof_service_due_frames();
         TaskQueue::Core1::process_tasks();
         tuh_task();
 #if (OGXM_BOARD == RP2350_USB_A)
-        s_host_mount_observation.poll(host_manager);
+        poll_pio_host_recovery(host_manager);
 #endif
     }
 }
@@ -345,8 +490,7 @@ void standard::run() {
         tuh_init(BOARD_TUH_RHPORT);
         pio_usb_sof_timer_start();
 #if (OGXM_BOARD == RP2350_USB_A)
-        s_host_mount_observation.started = board_api::ms_since_boot();
-        diag::event(s_host_mount_observation.started, "USB GPIO mode host started");
+        diag::event(board_api::ms_since_boot(), "USB GPIO mode host started");
 #endif
 
         uint32_t tid_feedback = TaskQueue::Core0::get_new_task_id();

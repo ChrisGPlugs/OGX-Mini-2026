@@ -222,6 +222,12 @@ elseif(OGXM_BOARD STREQUAL "ESP32_BLUERETRO_I2C")
 
 elseif(OGXM_BOARD STREQUAL "RP2350_USB_A")
     add_compile_definitions(CONFIG_OGXM_BOARD_RP2350_USB_A=1)
+    # Apply only to this diagnostic board. Pinned library patches are checked
+    # for both clean application and already-applied state.
+    ogxm_apply_patch_series("PIO USB host recovery" "${PICO_PIO_USB_PATH}"
+        "${EXTERNAL_DIR}/patches/pio_usb_host_recovery.diff")
+    ogxm_apply_patch_series("TinyUSB host enumeration trace" "${PICO_TINYUSB_PATH}"
+        "${EXTERNAL_DIR}/patches/tinyusb_host_enum_trace.diff")
     set(EN_USB_HOST TRUE)
     set(PICO_PLATFORM rp2350)
     set(EN_RGB TRUE)
@@ -658,6 +664,9 @@ endif()
 # Generate identity on each build, not just at configure time: incremental
 # builds after switching commits must report the actual checkout.
 set(OGXM_ID_VARIANT "Multi")
+if(OGXM_BOARD STREQUAL "RP2350_USB_A")
+    string(APPEND OGXM_ID_VARIANT "-PIOHostRecovery")
+endif()
 if(OGXM_FIXED_DRIVER)
     set(OGXM_ID_VARIANT "${OGXM_FIXED_DRIVER}-Fixed")
     if(OGXM_FIXED_DRIVER_ALLOW_COMBOS AND NOT OGXM_FIXED_DRIVER STREQUAL "WII")

@@ -428,9 +428,13 @@ static void send_feedback_cb(btstack_timer_source *ts)
 {
     uni_hid_device_t* bp_device = nullptr;
     const uint32_t now_ms = to_ms_since_boot(get_absolute_time());
-    /* Rumble read once per gamepad per tick (both Joy-Cons of a pair share one). */
+    /* Read feedback once per gamepad per tick (both Joy-Cons of a pair share one).
+     * Do not block the BT run loop on the USB core's feedback mutex. */
     Gamepad::PadOut pad_out[MAX_GAMEPADS];
-    bool pad_out_read[MAX_GAMEPADS] = {};
+    Gamepad::Lightbar lightbar[MAX_GAMEPADS];
+    bool feedback_attempted[MAX_GAMEPADS] = {};
+    bool feedback_ready[MAX_GAMEPADS] = {};
+    static uint32_t feedback_lock_misses = 0;
 
     for (uint8_t i = 0; i < CONFIG_BLUEPAD32_MAX_DEVICES; ++i)
     {
@@ -470,11 +474,22 @@ static void send_feedback_cb(btstack_timer_source *ts)
             continue;
 
         /* Peak since the last tick, so host pulses shorter than FEEDBACK_TIME_MS still play. */
-        if (!pad_out_read[gp_idx])
+        if (!feedback_attempted[gp_idx])
         {
-            pad_out[gp_idx] = bt_devices_[gp_idx].gamepad->take_pad_out_peak();
-            pad_out_read[gp_idx] = true;
+            feedback_attempted[gp_idx] = true;
+            feedback_ready[gp_idx] = bt_devices_[gp_idx].gamepad->try_take_feedback(
+                pad_out[gp_idx], lightbar[gp_idx]);
+            if (!feedback_ready[gp_idx])
+            {
+                ++feedback_lock_misses;
+                // Log the first miss and powers of two; avoid flooding the event buffer.
+                if ((feedback_lock_misses & (feedback_lock_misses - 1u)) == 0u)
+                    diag::event(now_ms, "BT feedback lock busy: misses=%u",
+                                static_cast<unsigned>(feedback_lock_misses));
+            }
         }
+        if (!feedback_ready[gp_idx])
+            continue;  // Preserve pending rumble/colour for the next feedback tick.
         const Gamepad::PadOut gp_out = pad_out[gp_idx];
         if (bp_device->controller_type == CONTROLLER_TYPE_XBoxOneController && bp_device->hids_cid != 0 &&
             gp_out.rumble_l == 0 && gp_out.rumble_r == 0)
@@ -514,7 +529,7 @@ static void send_feedback_cb(btstack_timer_source *ts)
                 }
             }
         }
-        apply_host_lightbar(bp_device, i, bt_devices_[gp_idx].gamepad->get_host_lightbar(), now_ms);
+        apply_host_lightbar(bp_device, i, lightbar[gp_idx], now_ms);
     }
     /* Diagnostics: rates roll over; whether new controllers are accepted. */
     diag::tick(now_ms);
@@ -1756,6 +1771,10 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
                         diag::le_parameters(h, iv, lat, to);
                         diag::event(now, "LE updated 0x%04x: interval %u.%02u ms, latency %u, timeout %u ms", h,
                                     iv * 125 / 100, iv * 125 % 100, lat, to * 10);
+                    } else {
+                        diag::event(now, "LE update fail h=%04x rc=%02x",
+                                    hci_subevent_le_connection_update_complete_get_connection_handle(packet),
+                                    hci_subevent_le_connection_update_complete_get_status(packet));
                     }
                     break;
                 default:
@@ -1792,7 +1811,79 @@ static void diag_hci_handler(uint8_t packet_type, uint16_t channel, uint8_t* pac
 
 } // namespace bluepad32
 
+/* LE trace: sample recurring writes, never log keys, addresses or report contents. */
+namespace {
+struct TraceRate {
+    uint16_t cid = 0;
+    uint32_t count = 0;
+    int last = -999;
+};
+bool trace_sample(TraceRate& t, uint16_t cid, int status) {
+    if (t.cid != cid) {
+        t = {};
+        t.cid = cid;
+    }
+    ++t.count;
+    const bool changed = t.last != status;
+    t.last = status;
+    return t.count <= 2 || (changed && t.count <= 16) ||
+           (t.count & (t.count - 1u)) == 0;
+}
+}
+extern "C" void ogxm_trace_early_params(uint16_t handle, uint8_t stage, int status, uint16_t interval) {
+    static const char* const names[] = {"request", "confirmed", "wait timeout", "update event"};
+    if (stage >= sizeof(names) / sizeof(names[0])) return;
+    diag::event(to_ms_since_boot(get_absolute_time()), "Early LE %s h=%04x rc=%d iv=%u",
+                names[stage], unsigned(handle), status, unsigned(interval));
+}
+extern "C" void ogxm_trace_le_security(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
+    static const char* const names[] = {"?", "just works", "pair start", "reencrypt start", "reencrypt done", "pair done", "encrypted", "11a legacy bond", "pair bonded", "bond missing"};
+    if (stage >= sizeof(names) / sizeof(names[0])) return;
+    diag::event(to_ms_since_boot(get_absolute_time()), "LE %s h=%04x rc=%02x detail=%02x",
+                names[stage], unsigned(handle), unsigned(status), unsigned(detail));
+}
+extern "C" void ogxm_trace_xbox_command(uint16_t id, uint8_t stage, int status, uint16_t count) {
+    const auto now = to_ms_since_boot(get_absolute_time());
+    static TraceRate keepalive;
+    switch (stage) {
+        case 0: diag::event(now, "Xbox GET cid=%u try=%u rc=%02x", unsigned(id), unsigned(count), unsigned(status)); break;
+        case 1: diag::event(now, "Xbox exit suspend cid=%u rc=%02x", unsigned(id), unsigned(status)); break;
+        case 2: diag::event(now, "Xbox interval req h=%04x rc=%d (7-9/0/600)", unsigned(id), status); break;
+        case 3:
+            if (trace_sample(keepalive, id, status))
+                diag::event(now, "Xbox keepalive cid=%u rc=%02x n=%lu", unsigned(id), unsigned(status), static_cast<unsigned long>(keepalive.count));
+            break;
+    }
+}
+extern "C" void ogxm_trace_hids_cccd(uint16_t cid, uint16_t handle, uint8_t id, uint8_t stage, uint8_t status) {
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID CCCD %s cid=%u id=%02x h=%04x rc=%02x",
+                stage == 0 ? "req" : "ATT", unsigned(cid), unsigned(id), unsigned(handle), unsigned(status));
+}
+extern "C" void ogxm_trace_hids_input(uint16_t cid, uint8_t id, uint8_t source, uint16_t len) {
+    static uint16_t last_cid[3] = {};
+    static bool seen[3] = {};
+    if (source != 1 && source != 2) return;
+    if (seen[source] && last_cid[source] == cid) return;
+    seen[source] = true;
+    last_cid[source] = cid;
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID first %s cid=%u id=%02x len=%u",
+                source == 1 ? "GET" : "notify", unsigned(cid), unsigned(id), unsigned(len));
+}
+extern "C" void ogxm_trace_hids_write(uint16_t cid, uint8_t id, uint8_t stage, uint8_t status) {
+    static TraceRate rates[4];
+    static const char* const names[] = {"api", "send", "ATT", "ctrl"};
+    if (stage >= 4 || !trace_sample(rates[stage], cid, status)) return;
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID write %s cid=%u id=%02x rc=%02x n=%lu",
+                names[stage], unsigned(cid), unsigned(id), unsigned(status), static_cast<unsigned long>(rates[stage].count));
+}
+
 /* Bluepad32 diagnostics hooks (patches/bluepad32_diagnostics_hooks.diff). */
+extern "C" void ogxm_hid_map_diag(uint16_t id, uint8_t stage, uint8_t status, uint16_t len) {
+    const char* label = stage == 0 ? "live read" : stage == 1 ? "ready" : "service fail";
+    diag::event(to_ms_since_boot(get_absolute_time()), "HID map %s id=%04x rc=%02x len=%u",
+                label, static_cast<unsigned>(id), static_cast<unsigned>(status), static_cast<unsigned>(len));
+}
+
 extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8_t* report, uint16_t len)
 {
     const int slot = uni_hid_device_get_idx_for_instance(d);

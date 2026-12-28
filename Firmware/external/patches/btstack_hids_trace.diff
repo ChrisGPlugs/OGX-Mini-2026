@@ -1,0 +1,123 @@
+diff --git a/src/ble/gatt-service/hids_host.c b/src/ble/gatt-service/hids_host.c
+--- a/src/ble/gatt-service/hids_host.c
++++ b/src/ble/gatt-service/hids_host.c
+@@ -76,6 +76,17 @@
+ static btstack_linked_list_t clients;
+ static uint16_t hids_cid_counter = 0;
+ 
++/* Diagnostic event hooks; weak no-op defaults for standalone BTstack. */
++__attribute__((weak)) void ogxm_trace_hids_cccd(uint16_t cid, uint16_t handle, uint8_t id, uint8_t stage, uint8_t status) {
++    (void)cid; (void)handle; (void)id; (void)stage; (void)status;
++}
++__attribute__((weak)) void ogxm_trace_hids_input(uint16_t cid, uint8_t id, uint8_t source, uint16_t len) {
++    (void)cid; (void)id; (void)source; (void)len;
++}
++__attribute__((weak)) void ogxm_trace_hids_write(uint16_t cid, uint8_t id, uint8_t stage, uint8_t status) {
++    (void)cid; (void)id; (void)stage; (void)status;
++}
++
+ static uint8_t * hids_host_descriptor_storage;
+ static uint16_t  hids_host_descriptor_storage_len;
+ 
+@@ -644,6 +655,7 @@
+     const int16_t offset = 2;
+ 
+     uint8_t * in_place_event = &packet[offset];
++    ogxm_trace_hids_input(client->cid, client->reports[report_index].report_id, 2, gatt_event_notification_get_value_length(packet));
+     hids_host_setup_report_event_with_report_id(client, report_index, in_place_event,
+                                                   gatt_event_notification_get_value_length(packet));
+     (*client->client_handler)(HCI_EVENT_GATTSERVICE_META, client->cid, in_place_event, size - offset);
+@@ -678,6 +690,7 @@
+     const int16_t offset = 2;
+ 
+     uint8_t * in_place_event = &packet[offset];
++    ogxm_trace_hids_input(client->cid, client->reports[report_index].report_id, 1, gatt_event_characteristic_value_query_result_get_value_length(packet));
+     hids_host_setup_report_event_with_report_id(client, report_index, in_place_event,
+                                                   gatt_event_characteristic_value_query_result_get_value_length(packet));
+     (*client->client_handler)(HCI_EVENT_GATTSERVICE_META, client->cid, in_place_event, size - offset);
+@@ -858,6 +871,7 @@
+ 
+             // end of write marked in GATT_EVENT_QUERY_COMPLETE
+             att_status = gatt_client_write_client_characteristic_configuration(&handle_gatt_client_event, client->con_handle, &characteristic, GATT_CLIENT_CHARACTERISTICS_CONFIGURATION_NOTIFICATION);
++            ogxm_trace_hids_cccd(client->cid, characteristic.value_handle, client->reports[client->report_index].report_id, 0, att_status);
+ 
+             if (att_status == ERROR_CODE_SUCCESS){
+                 gatt_client_listen_for_characteristic_value_updates(
+@@ -888,6 +902,7 @@
+                 &handle_gatt_client_event, client->con_handle,
+                 client->reports[client->report_index].value_handle,
+                 client->report_len, (uint8_t *)client->report);
++            ogxm_trace_hids_write(client->cid, client->reports[client->report_index].report_id, 1, att_status);
+             UNUSED(att_status);
+             break;
+ 
+@@ -997,7 +1012,8 @@
+             printf("    Write characteristic [service %d, handle 0x%04X]:\n", client->service_index, client->handle);
+ #endif
+             client->state = HIDS_HOST_STATE_CONNECTED;
+-            (void) gatt_client_write_value_of_characteristic_without_response(client->con_handle, client->handle, 1, (uint8_t *) &client->value);
++            att_status = gatt_client_write_value_of_characteristic_without_response(client->con_handle, client->handle, 1, (uint8_t *) &client->value);
++            ogxm_trace_hids_write(client->cid, client->value, 3, att_status);
+             break;
+ 
+         default:
+@@ -1429,6 +1445,9 @@
+                     break;
+ 
+                 case HIDS_HOST_STATE_W4_INPUT_REPORTS_ENABLED:
++                    ogxm_trace_hids_cccd(client->cid, client->reports[client->report_index].value_handle,
++                                         client->reports[client->report_index].report_id, 1,
++                                         gatt_event_query_complete_get_att_status(packet));
+                     if (hids_host_report_next_notification_report_index(client)){
+                         break;
+                     }
+@@ -1456,6 +1475,8 @@
+ 
+                 case HIDS_HOST_W4_WRITE_REPORT_DONE:
+                     {
++                        ogxm_trace_hids_write(client->cid, client->reports[client->report_index].report_id, 2,
++                                              gatt_event_query_complete_get_att_status(packet));
+                         client->state = HIDS_HOST_STATE_CONNECTED;
+ 
+                         // emit empty report to signal done
+@@ -1551,16 +1572,19 @@
+ uint8_t hids_host_send_write_report(uint16_t hids_cid, uint8_t report_id, hid_report_type_t report_type, const uint8_t * report, uint8_t report_len){
+     hids_host_t * client = hids_get_client_for_cid(hids_cid);
+     if (client == NULL){
++        ogxm_trace_hids_write(hids_cid, report_id, 0, ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER);
+         return ERROR_CODE_UNKNOWN_CONNECTION_IDENTIFIER;
+     }
+ 
+     if (client->state != HIDS_HOST_STATE_CONNECTED) {
++        ogxm_trace_hids_write(hids_cid, report_id, 0, ERROR_CODE_COMMAND_DISALLOWED);
+         return ERROR_CODE_COMMAND_DISALLOWED;
+     }
+ 
+     uint8_t report_index = find_report_index_for_report_id_and_report_type(client, report_id, report_type);
+ 
+     if (report_index == HIDS_HOST_INVALID_REPORT_INDEX){
++        ogxm_trace_hids_write(hids_cid, report_id, 0, ERROR_CODE_UNSUPPORTED_FEATURE_OR_PARAMETER_VALUE);
+         return ERROR_CODE_UNSUPPORTED_FEATURE_OR_PARAMETER_VALUE;
+     }
+ 
+@@ -1568,10 +1592,12 @@
+     uint8_t status = gatt_client_get_mtu(client->con_handle, &mtu);
+ 
+     if (status != ERROR_CODE_SUCCESS){
++        ogxm_trace_hids_write(hids_cid, report_id, 0, status);
+         return status;
+     }
+ 
+     if (mtu - 2 < report_len){
++        ogxm_trace_hids_write(hids_cid, report_id, 0, ERROR_CODE_PARAMETER_OUT_OF_MANDATORY_RANGE);
+         return ERROR_CODE_PARAMETER_OUT_OF_MANDATORY_RANGE;
+     }
+ 
+@@ -1581,6 +1607,7 @@
+     client->report_len = report_len;
+ 
+     hids_host_request_to_send_next_query(client);
++    ogxm_trace_hids_write(hids_cid, report_id, 0, ERROR_CODE_SUCCESS);
+     return ERROR_CODE_SUCCESS;
+ }
+ 

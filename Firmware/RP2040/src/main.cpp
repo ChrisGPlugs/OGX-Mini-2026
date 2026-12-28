@@ -2,6 +2,7 @@
 #include <cstdio>
 
 #include "OGXMini/OGXMini.h"
+#include "UserSettings/NVSTool.h"
 #include "pico/stdlib.h"
 #include "pico/flash.h"
 #include "hardware/uart.h"
@@ -30,6 +31,7 @@ int main() {
     flash_safe_execute_core_init();
 
     OGXMini::initialize();
+    NVSTool::finish_boot();
     OGXMini::run();
     return 0;
 }

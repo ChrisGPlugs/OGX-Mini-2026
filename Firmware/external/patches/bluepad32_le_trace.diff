@@ -1,0 +1,115 @@
+diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/bt/uni_bt_le.c
+--- a/src/components/bluepad32/bt/uni_bt_le.c
++++ b/src/components/bluepad32/bt/uni_bt_le.c
+@@ -836,6 +836,11 @@
+     }
+ }
+ 
++/* Diagnostic only: security state transitions, no key/address data. */
++__attribute__((weak)) void ogxm_trace_le_security(uint16_t handle, uint8_t stage, uint8_t status, uint8_t detail) {
++    (void)handle; (void)stage; (void)status; (void)detail;
++}
++
+ static void uni_sm_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t* packet, uint16_t size) {
+     bd_addr_t addr;
+     uni_hid_device_t* device;
+@@ -855,6 +860,7 @@
+     type = hci_event_packet_get_type(packet);
+     switch (type) {
+         case SM_EVENT_JUST_WORKS_REQUEST:
++            ogxm_trace_le_security(sm_event_just_works_request_get_handle(packet), 1, 0, 0);
+             logi("Just works requested\n");
+             sm_just_works_confirm(sm_event_just_works_request_get_handle(packet));
+             break;
+@@ -879,6 +885,7 @@
+                  sm_event_identity_resolving_succeeded_get_identity_addr_type(packet), bd_addr_to_str(addr));
+             break;
+         case SM_EVENT_PAIRING_STARTED:
++            ogxm_trace_le_security(sm_event_pairing_started_get_handle(packet), 2, 0, 0);
+             logi("SM_EVENT_PAIRING_STARTED\n");
+             break;
+         case SM_EVENT_IDENTITY_CREATED:
+@@ -892,6 +899,7 @@
+                  sm_event_reencryption_started_get_addr_type(packet), bd_addr_to_str(addr));
+             /* Xbox: do not re-encrypt — that path is not first-connect. Force Just Works. */
+             con_handle = sm_event_reencryption_started_get_handle(packet);
++            ogxm_trace_le_security(con_handle, 3, 0, 0);
+             device = uni_hid_device_get_instance_for_connection_handle(con_handle);
+             if (device && ogxm_device_is_xbox_ble(device)) {
+                 bd_addr_type_t addr_type = (bd_addr_type_t)sm_event_reencryption_started_get_addr_type(packet);
+@@ -903,6 +911,7 @@
+             break;
+         case SM_EVENT_REENCRYPTION_COMPLETE:
+             con_handle = sm_event_reencryption_complete_get_handle(packet);
++            ogxm_trace_le_security(con_handle, 4, sm_event_reencryption_complete_get_status(packet), 0);
+             switch (sm_event_reencryption_complete_get_status(packet)) {
+                 case ERROR_CODE_SUCCESS:
+                     logi("Re-encryption complete, success\n");
+@@ -965,6 +974,8 @@
+             sm_event_pairing_complete_get_address(packet, addr);
+             device = uni_hid_device_get_instance_for_address(addr);
+             con_handle = sm_event_pairing_complete_get_handle(packet);
++            ogxm_trace_le_security(con_handle, 5, sm_event_pairing_complete_get_status(packet),
++                                   sm_event_pairing_complete_get_reason(packet));
+             if (!device) {
+                 loge("SM_EVENT_PAIRING_COMPLETE: no device for addr %s (already deleted)\n", bd_addr_to_str(addr));
+                 break;
+@@ -1133,6 +1144,8 @@
+     con_handle = hci_event_encryption_change_get_connection_handle(packet);
+     if (gap_get_connection_type(con_handle) != GAP_CONNECTION_LE)
+         return;
++    ogxm_trace_le_security(con_handle, 6, hci_event_encryption_change_get_status(packet),
++                           hci_event_encryption_change_get_encryption_enabled(packet));
+ 
+     device = uni_hid_device_get_instance_for_connection_handle(con_handle);
+     if (!device) {
+diff --git a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c b/src/components/bluepad32/parser/uni_hid_parser_xboxone.c
+--- a/src/components/bluepad32/parser/uni_hid_parser_xboxone.c
++++ b/src/components/bluepad32/parser/uni_hid_parser_xboxone.c
+@@ -24,6 +24,11 @@
+ #define XBOX_BLE_POLL_MS 100
+ #define XBOX_BLE_POLL_MAX 150
+ 
++/* Trace existing Xbox commands only; no retries or protocol changes. */
++__attribute__((weak)) void ogxm_trace_xbox_command(uint16_t id, uint8_t stage, int status, uint16_t count) {
++    (void)id; (void)stage; (void)status; (void)count;
++}
++
+ static uint8_t s_xbox_ble_poll_active[CONFIG_BLUEPAD32_MAX_DEVICES];
+ static uint16_t s_xbox_ble_poll_attempts[CONFIG_BLUEPAD32_MAX_DEVICES];
+ static btstack_timer_source_t s_xbox_ble_poll_timers[CONFIG_BLUEPAD32_MAX_DEVICES];
+@@ -43,6 +48,8 @@
+     }
+ 
+     status = hids_host_send_get_report(d->hids_cid, XBOX_BLE_INPUT_REPORT_ID, HID_REPORT_TYPE_INPUT);
++    if (s_xbox_ble_poll_attempts[idx] <= 3u || s_xbox_ble_poll_attempts[idx] % 25u == 0u)
++        ogxm_trace_xbox_command(d->hids_cid, 0, status, s_xbox_ble_poll_attempts[idx]);
+     if (status != ERROR_CODE_SUCCESS) {
+         /* 0x0c = COMMAND_DISALLOWED — HIDS client busy / stuck (often bad Control Point queue). */
+         if ((s_xbox_ble_poll_attempts[idx] <= 5u) || (s_xbox_ble_poll_attempts[idx] % 25u) == 0u)
+@@ -620,6 +627,7 @@
+         return;
+ 
+     status = hids_host_send_exit_suspend(d->hids_cid, 0);
++    ogxm_trace_xbox_command(d->hids_cid, 1, status, 0);
+     logi("Xbox BLE: exit suspend status=%#x\n", status);
+ 
+     s_xbox_ble_poll_active[idx] = 1;
+@@ -637,7 +645,8 @@
+         return;
+     logi("Xbox BLE: first input report — poll stopped, start keepalive\n");
+     uni_hid_parser_xboxone_ble_teardown(d);
+-    gap_request_connection_parameter_update(d->conn.handle, 7, 9, 0, 600);
++    const int update_status = gap_request_connection_parameter_update(d->conn.handle, 7, 9, 0, 600);
++    ogxm_trace_xbox_command(d->conn.handle, 2, update_status, 0);
+     uni_hid_parser_xboxone_ble_keepalive(d);
+ }
+ 
+@@ -672,6 +681,7 @@
+ 
+     uint8_t status = hids_host_send_write_report(d->hids_cid, XBOX_RUMBLE_REPORT_ID, HID_REPORT_TYPE_OUTPUT,
+                                                  &ff.enable_actuators, sizeof(ff) - 2);
++    ogxm_trace_xbox_command(d->hids_cid, 3, status, 0);
+     if (status != ERROR_CODE_SUCCESS && status != ERROR_CODE_COMMAND_DISALLOWED) {
+         logd("Xbox BLE keepalive write status=%#x\n", status);
+     }

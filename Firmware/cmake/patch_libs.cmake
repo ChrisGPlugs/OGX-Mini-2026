@@ -132,6 +132,10 @@ function(apply_lib_patches EXTERNAL_DIR)
         endif ()
     endif ()
 
+    # Diagnostic only: HIDS transaction trace.
+    ogxm_apply_patch_series("BTstack HIDS trace" "${BTSTACK_PATH}"
+        "${EXTERNAL_DIR}/patches/btstack_hids_trace.diff")
+
     set(BLUEPAD32_PATCH "${EXTERNAL_DIR}/patches/bluepad32_uni.diff")
     set(BLUEPAD32_PATH "${EXTERNAL_DIR}/bluepad32")
 
@@ -198,6 +202,22 @@ function(apply_lib_patches EXTERNAL_DIR)
     # Diagnostics hooks: raw input reports and BLE Device Information values (Diagnostics/).
     ogxm_apply_patch_series("Bluepad32 diagnostics hooks" "${BLUEPAD32_PATH}"
         "${EXTERNAL_DIR}/patches/bluepad32_diagnostics_hooks.diff")
+
+    # Diagnostic: use the peripheral's actual Report Map for Xbox 1708 BLE on Pico 2 W.
+    ogxm_apply_patch_series("Bluepad32 Xbox live Report Map" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_xbox_live_report_map.diff")
+
+    # Timer teardown backport from felipearmat/OGX-Mini-improved (baebeee):
+    # https://github.com/felipearmat/OGX-Mini-improved/commit/baebeee83a7d08ee9462f239e9dd45b125fee30e
+    # Remove every run-loop timer embedded in a controller before its memory is wiped.
+    ogxm_apply_patch_series("Bluepad32 timer teardown" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_timer_teardown.diff")
+
+    # Ordered diagnostics series: later bonding changes touch earlier LE trace hunks.
+    ogxm_apply_patch_series("Bluepad32 Xbox LE diagnostic" "${BLUEPAD32_PATH}"
+        "${EXTERNAL_DIR}/patches/bluepad32_le_trace.diff"
+        "${EXTERNAL_DIR}/patches/bluepad32_xbox_early_params.diff"
+        "${EXTERNAL_DIR}/patches/bluepad32_xbox_legacy_bond_diag.diff")
 
     # Pico SDK 2.1.x still lists BTstack's old hids_client.c; Bluepad32's BTstack
     # v1.8 renamed it to hids_host.c. Patch the SDK cmake when using that tree.

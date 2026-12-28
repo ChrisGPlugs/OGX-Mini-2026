@@ -354,7 +354,7 @@ bool UserSettings::store_driver_type_only(DeviceDriverType new_driver)
 
     OGXM_LOG("Storing new driver type (flash only): " + OGXM_TO_STRING(new_driver) + "\n");
 
-    nvs_tool_.write(DRIVER_TYPE_KEY(), &new_driver, sizeof(uint8_t));
+    if (!nvs_tool_.write(DRIVER_TYPE_KEY(), &new_driver, sizeof(uint8_t))) return false;
     current_driver_ = new_driver;
 
     return true;
@@ -550,6 +550,11 @@ bool UserSettings::verify_datetime()
 void UserSettings::initialize_flash()
 {
     OGXM_LOG("Initializing flash\n");
+    if (!nvs_tool_.writable()) {
+        OGXM_LOG("Settings read-only: using defaults, preserving flash\n");
+        load_dongle_settings();
+        return;
+    }
 
     uint8_t read_init_flag = 0;
     nvs_tool_.read(INIT_FLAG_KEY(), &read_init_flag, sizeof(uint8_t));
@@ -562,7 +567,7 @@ void UserSettings::initialize_flash()
     }
 
     OGXM_LOG("Flash not initialized, erasing\n");
-    nvs_tool_.erase_all();
+    if (!nvs_tool_.erase_all()) { load_dongle_settings(); return; }
 
     OGXM_LOG("Writing default driver\n");
 
@@ -617,9 +622,9 @@ bool UserSettings::store_dongle_settings(const dongle_settings::Settings& settin
 {
     diag::event(board_api::ms_since_boot(), "adapter options saved");
     board_api::usb::disconnect_all();
-    nvs_tool_.write(DONGLE_SETTINGS_KEY, &settings, sizeof(settings));
+    const bool saved = nvs_tool_.write(DONGLE_SETTINGS_KEY, &settings, sizeof(settings));
     board_api::reboot();
-    return true;
+    return saved;
 }
 
 /* Diagnostics session summaries (Diagnostics/Diagnostics.h). A mode change keeps the new session

@@ -110,7 +110,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || (github.ref_name == 'ChrisGPlugs-NeoPixel-HybridInstaller' && '["PI_PICOW","PI_PICO2W"]' || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]')) }}
+        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || (github.ref_name == 'ChrisGPlugs-NeoPixel-HybridInstaller' && '["RP2350_USB_A"]' || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]')) }}
 
     steps:
       - name: Checkout
@@ -122,7 +122,7 @@ jobs:
 
       - name: Checkout submodules
         run: |
-          if [[ "$GITHUB_REF_NAME" == "ChrisGPlugs-NeoPixel-HybridInstaller" && "${{ matrix.board }}" =~ ^PI_PICO(2)?W$ ]]; then
+          if [[ "$GITHUB_REF_NAME" == "ChrisGPlugs-NeoPixel-HybridInstaller" && "${{ matrix.board }}" =~ ^(PI_PICO(2)?W|RP2350_USB_A)$ ]]; then
             .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1 -- \
               Firmware/external/bluepad32 Firmware/external/libfixmath \
               Firmware/external/tinyusb Firmware/external/Pico-PIO-USB

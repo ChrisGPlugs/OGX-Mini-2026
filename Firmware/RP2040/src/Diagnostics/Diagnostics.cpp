@@ -1,4 +1,5 @@
 #include "Diagnostics/Diagnostics.h"
+#include "ogxm_build_identity.h"
 
 #include <cstdarg>
 #include <cstdio>
@@ -832,6 +833,10 @@ size_t report_json(char* out, size_t out_len, uint32_t now_ms)
     w.key_str("chip", s_info.chip);
     w.raw(",\"clock_mhz\":%lu", static_cast<unsigned long>(s_info.clock_mhz));
     w.key_str("build", s_info.build_type);
+    w.key_str("git_commit", OGXM_BUILD_COMMIT);
+    w.key_str("git_tree_state", OGXM_BUILD_TREE_STATE);
+    w.key_str("build_date", OGXM_BUILD_DATE);
+    w.key_str("build_variant", OGXM_BUILD_VARIANT);
     w.key_str("output_mode", s_info.output_mode);
     w.raw(",\"max_gamepads\":%u,\"uptime_ms\":%lu", s_info.max_gamepads, static_cast<unsigned long>(now_ms));
     w.key_str("last_reset", s_info.reset_reason);

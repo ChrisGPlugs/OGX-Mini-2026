@@ -604,6 +604,34 @@ pico_sdk_init()
 
 add_executable(${FW_NAME} ${SOURCES_BOARD})
 
+# Generate identity on each build, not just at configure time: incremental
+# builds after switching commits must report the actual checkout.
+set(OGXM_ID_VARIANT "Multi")
+if(OGXM_FIXED_DRIVER)
+    set(OGXM_ID_VARIANT "${OGXM_FIXED_DRIVER}-Fixed")
+    if(OGXM_FIXED_DRIVER_ALLOW_COMBOS AND NOT OGXM_FIXED_DRIVER STREQUAL "WII")
+        set(OGXM_ID_VARIANT "${OGXM_FIXED_DRIVER}-Combos")
+    endif()
+endif()
+if(OGXM_DIAG_BT_ONLY)
+    string(APPEND OGXM_ID_VARIANT "-BTOnly")
+endif()
+if(OGXM_RETAIL STREQUAL "TRUE")
+    string(APPEND OGXM_ID_VARIANT "-Retail")
+endif()
+set(OGXM_ID_DIR "${CMAKE_CURRENT_BINARY_DIR}/build_identity")
+add_custom_target(ogxm_build_identity
+    COMMAND ${CMAKE_COMMAND}
+        "-DSOURCE_DIR=${CMAKE_CURRENT_LIST_DIR}"
+        "-DOUTPUT_DIR=${OGXM_ID_DIR}"
+        "-DVARIANT=${OGXM_ID_VARIANT}"
+        -P "${CMAKE_CURRENT_LIST_DIR}/cmake/build_identity.cmake"
+    BYPRODUCTS "${OGXM_ID_DIR}/ogxm_build_identity.h"
+    VERBATIM)
+add_dependencies(${FW_NAME} ogxm_build_identity)
+target_include_directories(${FW_NAME} PRIVATE "${OGXM_ID_DIR}")
+
+
 set(BUILD_STR "")
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")

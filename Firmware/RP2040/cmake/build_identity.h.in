@@ -1,0 +1,5 @@
+#pragma once
+#define OGXM_BUILD_COMMIT "@COMMIT@"
+#define OGXM_BUILD_TREE_STATE "@TREE_STATE@"
+#define OGXM_BUILD_DATE "@BUILT_AT@"
+#define OGXM_BUILD_VARIANT "@VARIANT@"

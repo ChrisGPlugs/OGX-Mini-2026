@@ -73,6 +73,16 @@ namespace tuh_xinput
         /** Last successful GIP IN xfer (ms); used to re-arm IN only when the chain stalls. */
         uint32_t gip_last_in_ok_ms{0};
         uint32_t gip_last_in_arm_ms{0};
+        // Standard GIP only: one init OUT in flight, advance only on completion.
+        uint8_t gip_init_stage{0};
+        uint8_t gip_init_attempts{0};
+        bool gip_init_active{false};
+        bool gip_init_pending{false};
+        bool gip_init_failed{false};
+        uint16_t gip_init_length{0};
+        uint32_t gip_init_retry_ms{0};
+        uint32_t gip_diag_last_ms{0};
+        bool gip_first_input{false};
 
         DevType dev_type{DevType::UNKNOWN};
         ItfType itf_type{ItfType::UNKNOWN};

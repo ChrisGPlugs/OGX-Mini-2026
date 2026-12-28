@@ -11,6 +11,7 @@
 #include "USBHost/HostDriver/VictrixGambit/VictrixGambit.h"
 
 #include "Board/Config.h"
+#include "Diagnostics/Diagnostics.h"
 #include "Board/board_api.h"
 #include "Board/board_api_private/board_api_private.h"
 #if defined(CONFIG_EN_USB_HOST)
@@ -216,49 +217,107 @@ static void xboxone_send_power_on(Interface* interface, uint8_t dev_addr, uint8_
     {
         return;
     }
-    send_gip_packet(interface, dev_addr, instance, XboxOne::POWER_ON, sizeof(XboxOne::POWER_ON));
-    interface->gip_power_sent = true;
+    interface->gip_power_sent = send_gip_packet(interface, dev_addr, instance,
+        XboxOne::POWER_ON, sizeof(XboxOne::POWER_ON));
 }
 
-static void xboxone_init(Interface *interface, uint8_t dev_addr, uint8_t instance)
+// Standard GIP init uses existing project packet definitions. The order and
+// VID/PID selection follow Linux xpad's xboxone_init_packets (torvalds/linux).
+// Arcade and Victrix devices retain their dedicated paths.
+static void gip_init_result(Interface* itf, uint8_t addr, bool success, uint32_t bytes)
 {
-    uint16_t PID, VID;
-    tuh_vid_pid_get(dev_addr, &VID, &PID);
-
-    /* Victrix Gambit: dedicated VictrixGambitHost owns POWER/LED/SECURITY — skip here. */
-    if (VictrixGambitHost::is_known_id(VID, PID))
+    if (!itf->gip_init_pending)
+        return;
+    itf->gip_init_pending = false;
+    const uint32_t now = board_api::ms_since_boot();
+    const bool complete = success && bytes == itf->gip_init_length;
+    diag::event(now, "GIP %u init step %u %s (%lu bytes)", unsigned(addr),
+        unsigned(itf->gip_init_stage), complete ? "OK" : "failed", static_cast<unsigned long>(bytes));
+    if (complete)
     {
+        if (itf->gip_init_stage == 0)
+            itf->gip_power_sent = true;
+        ++itf->gip_init_stage;
+        itf->gip_init_attempts = 0;
+        itf->gip_init_retry_ms = now;
+    }
+    else if (itf->gip_init_attempts >= 3)
+    {
+        itf->gip_init_active = false;
+        itf->gip_init_failed = true;
+        diag::event(now, "GIP %u init stopped", unsigned(addr));
+    }
+    else
+        itf->gip_init_retry_ms = now + 100;
+}
+
+static void service_standard_gip_init(Interface* itf, uint8_t addr, uint8_t instance)
+{
+    if (!itf->gip_init_active)
+        return;
+    const uint32_t now = board_api::ms_since_boot();
+    if (itf->gip_init_pending)
+    {
+        if (now - itf->gip_init_retry_ms >= 5000 && now - itf->gip_diag_last_ms >= 5000)
+        {
+            diag::event(now, "GIP %u init OUT pending step %u", unsigned(addr), unsigned(itf->gip_init_stage));
+            itf->gip_diag_last_ms = now;
+        }
         return;
     }
+    if (static_cast<int32_t>(now - itf->gip_init_retry_ms) < 0 ||
+        usbh_edpt_busy(addr, itf->ep_out))
+        return;
 
-    const bool arcade = interface->gip_arcade_stick || XboxArcadeStick::is_xbox_one_gip(VID, PID);
-    interface->gip_out_seq = 0;
+    uint16_t vid = 0, pid = 0;
+    if (!tuh_vid_pid_get(addr, &vid, &pid))
+        return;
+    // Keep the repo's existing full S_INIT packet for applicable Microsoft devices.
+    const bool microsoft_s = vid == 0x045e && (pid == 0x02ea || pid == 0x0b00);
+    const bool elite = vid == 0x045e && pid == 0x0b00;
+    if (itf->gip_init_stage == 1 && !microsoft_s)
+        ++itf->gip_init_stage;
+    if (itf->gip_init_stage == 2 && !elite)
+        ++itf->gip_init_stage;
 
-    xboxone_send_power_on(interface, dev_addr, instance);
-    if (arcade)
+    const uint8_t* packet = nullptr;
+    uint16_t len = 0;
+    switch (itf->gip_init_stage)
     {
+        case 0: packet = XboxOne::POWER_ON; len = sizeof(XboxOne::POWER_ON); break;
+        case 1: packet = XboxOne::S_INIT; len = sizeof(XboxOne::S_INIT); break;
+        case 2: packet = XboxOne::EXTRA_INPUT_PACKET_INIT; len = sizeof(XboxOne::EXTRA_INPUT_PACKET_INIT); break;
+        case 3: packet = XboxOne::PDP_LED_ON; len = sizeof(XboxOne::PDP_LED_ON); break;
+        case 4: packet = XboxOne::PDP_AUTH; len = sizeof(XboxOne::PDP_AUTH); break;
+        default:
+            itf->gip_init_active = false;
+            diag::event(now, "GIP %u init complete", unsigned(addr));
+            return;
+    }
+    ++itf->gip_init_attempts;
+    itf->gip_init_length = len;
+    itf->gip_init_pending = true;
+    itf->gip_init_retry_ms = now;
+    if (!send_gip_packet(itf, addr, instance, packet, len))
+        gip_init_result(itf, addr, false, 0);
+}
+
+static void xboxone_init(Interface* itf, uint8_t addr, uint8_t instance)
+{
+    uint16_t vid = 0, pid = 0;
+    if (!tuh_vid_pid_get(addr, &vid, &pid) || VictrixGambitHost::is_known_id(vid, pid))
+        return;
+    if (itf->gip_arcade_stick || XboxArcadeStick::is_xbox_one_gip(vid, pid))
+    {
+        xboxone_send_power_on(itf, addr, instance);
         return;
     }
-    wait_for_tx_complete(dev_addr, interface->ep_out);
-
-    send_gip_packet(interface, dev_addr, instance, XboxOne::S_INIT, sizeof(XboxOne::S_INIT));
-    wait_for_tx_complete(dev_addr, interface->ep_out);
-
-    if (VID == 0x045e && (PID == 0x0b00))
-    {
-        send_gip_packet(interface, dev_addr, instance, XboxOne::EXTRA_INPUT_PACKET_INIT,
-            sizeof(XboxOne::EXTRA_INPUT_PACKET_INIT));
-        wait_for_tx_complete(dev_addr, interface->ep_out);
-    }
-
-    //Required for PDP aftermarket controllers (not Victrix Gambit — see above)
-    if (VID == 0x0e6f)
-    {
-        send_gip_packet(interface, dev_addr, instance, XboxOne::PDP_LED_ON, sizeof(XboxOne::PDP_LED_ON));
-        wait_for_tx_complete(dev_addr, interface->ep_out);
-        send_gip_packet(interface, dev_addr, instance, XboxOne::PDP_AUTH, sizeof(XboxOne::PDP_AUTH));
-        wait_for_tx_complete(dev_addr, interface->ep_out);
-    }
+    if (itf->gip_init_active || itf->gip_init_failed || itf->gip_power_sent)
+        return;
+    itf->gip_init_active = true;
+    itf->gip_init_retry_ms = board_api::ms_since_boot();
+    diag::event(itf->gip_init_retry_ms, "GIP %u init %04x:%04x", unsigned(addr), unsigned(vid), unsigned(pid));
+    service_standard_gip_init(itf, addr, instance);
 }
 
 //Class driver
@@ -413,6 +472,8 @@ static bool xfer_cb(uint8_t dev_addr, uint8_t ep_addr, xfer_result_t result, uin
     TU_VERIFY(instance != INVALID_IDX);
     
     const uint8_t dir = tu_edpt_dir(ep_addr);
+    if (dir == TUSB_DIR_OUT && interface->gip_init_pending)
+        gip_init_result(interface, dev_addr, result == XFER_RESULT_SUCCESS, xferred_bytes);
 
     if (result != XFER_RESULT_SUCCESS)
     {
@@ -423,6 +484,15 @@ static bool xfer_cb(uint8_t dev_addr, uint8_t ep_addr, xfer_result_t result, uin
             if (VictrixGambitHost::is_known_id(f_vid, f_pid))
             {
                 VictrixGambitHost::on_in_xfer_result(dev_addr, instance, false, 0);
+            }
+            if (interface->dev_type == DevType::XBOXONE)
+            {
+                const uint32_t now = board_api::ms_since_boot();
+                if (now - interface->gip_diag_last_ms >= 1000 || interface->gip_diag_last_ms == 0)
+                {
+                    diag::event(now, "GIP %u IN error %u", unsigned(dev_addr), unsigned(result));
+                    interface->gip_diag_last_ms = now;
+                }
             }
             receive_report(dev_addr, instance);
         }
@@ -531,6 +601,12 @@ static bool xfer_cb(uint8_t dev_addr, uint8_t ep_addr, xfer_result_t result, uin
                 switch (in_buffer[0])
                 {
                     case XboxOne::GIP_CMD_INPUT:
+                        if (!interface->gip_first_input && xferred_bytes >= 18)
+                        {
+                            interface->gip_first_input = true;
+                            diag::event(board_api::ms_since_boot(), "GIP %u first input (%lu bytes)",
+                                unsigned(dev_addr), static_cast<unsigned long>(xferred_bytes));
+                        }
                         new_pad_data = true;
                         break;
                     case XboxOne::GIP_CMD_VIRTUAL_KEY:
@@ -615,6 +691,13 @@ void close(uint8_t dev_addr)
             device->interfaces[i].gip_power_sent = false;
             device->interfaces[i].gip_last_in_ok_ms = 0;
             device->interfaces[i].gip_last_in_arm_ms = 0;
+            device->interfaces[i].gip_init_active = false;
+            device->interfaces[i].gip_init_pending = false;
+            device->interfaces[i].gip_init_failed = false;
+            device->interfaces[i].gip_init_stage = 0;
+            device->interfaces[i].gip_init_attempts = 0;
+            device->interfaces[i].gip_first_input = false;
+            device->interfaces[i].gip_diag_last_ms = 0;
         }
     }
 }
@@ -1038,12 +1121,19 @@ void service_gip(uint8_t dev_addr, uint8_t instance)
         return;
     }
 
+    service_standard_gip_init(interface, dev_addr, instance);
+    const uint32_t now_ms = board_api::ms_since_boot();
     if (usbh_edpt_busy(dev_addr, interface->ep_in))
     {
+        if (interface->gip_last_in_arm_ms != 0 &&
+            now_ms - interface->gip_last_in_arm_ms >= 5000 &&
+            now_ms - interface->gip_diag_last_ms >= 5000)
+        {
+            diag::event(now_ms, "GIP %u IN pending >5s", unsigned(dev_addr));
+            interface->gip_diag_last_ms = now_ms;
+        }
         return;
     }
-
-    const uint32_t now_ms = board_api::ms_since_boot();
 
     if (interface->gip_arcade_stick)
     {
@@ -1078,6 +1168,16 @@ void service_gip(uint8_t dev_addr, uint8_t instance)
     if (receive_report(dev_addr, instance))
     {
         interface->gip_last_in_arm_ms = now_ms;
+        if (now_ms - interface->gip_diag_last_ms >= 1000)
+        {
+            diag::event(now_ms, "GIP %u IN rearmed", unsigned(dev_addr));
+            interface->gip_diag_last_ms = now_ms;
+        }
+    }
+    else if (now_ms - interface->gip_diag_last_ms >= 1000)
+    {
+        diag::event(now_ms, "GIP %u IN rearm failed", unsigned(dev_addr));
+        interface->gip_diag_last_ms = now_ms;
     }
 }
 
@@ -1160,6 +1260,8 @@ bool set_rumble(uint8_t dev_addr, uint8_t instance, uint8_t rumble_l, uint8_t ru
             len = sizeof(Xbox360::RUMBLE);
             break;
         case DevType::XBOXONE:
+            if (interface->gip_init_active || interface->gip_init_failed)
+                return false;
             std::memcpy(buffer, XboxOne::RUMBLE, sizeof(XboxOne::RUMBLE));
             {
                 uint8_t seq;

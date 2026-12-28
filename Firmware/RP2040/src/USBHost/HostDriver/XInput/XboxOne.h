@@ -3,7 +3,9 @@
 
 #include <array>
 #include <cstdint>
+#include <memory>
 
+#include "Board/Config.h"
 #include "Descriptors/XboxOne.h"
 #include "USBHost/HostDriver/HostDriver.h"
 
@@ -12,6 +14,9 @@ class XboxOneHost : public HostDriver
 public:
     XboxOneHost(uint8_t idx)
         : HostDriver(idx) {}
+#if (OGXM_BOARD == RP2350_USB_A)
+    ~XboxOneHost() override;
+#endif
 
     void initialize(Gamepad& gamepad, uint8_t address, uint8_t instance, const uint8_t* report_desc, uint16_t desc_len) override;
     void process_report(Gamepad& gamepad, uint8_t address, uint8_t instance, const uint8_t* report, uint16_t len) override;
@@ -28,6 +33,10 @@ private:
     bool gip_arcade_stick_{false};
     uint8_t guide_pressed_{0};
     uint32_t last_guide_07_ms_{0};
+#if (OGXM_BOARD == RP2350_USB_A)
+    uint32_t startup_task_id_{0};
+    std::shared_ptr<uint8_t> usb_lifetime_{std::make_shared<uint8_t>(0)};
+#endif
     uint32_t guide_orphan_task_id_{0};
     uint8_t guide_orphan_gen_{0};
 };

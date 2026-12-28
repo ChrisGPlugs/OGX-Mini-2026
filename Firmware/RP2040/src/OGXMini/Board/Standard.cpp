@@ -5,6 +5,10 @@
 #include <pico/multicore.h>
 #include <pico/time.h>
 #include <atomic>
+#if (OGXM_BOARD == RP2350_USB_A)
+#include <hardware/gpio.h>
+#include "Diagnostics/Diagnostics.h"
+#endif
 
 #include "tusb.h"
 #include "bsp/board_api.h"
@@ -80,6 +84,63 @@ static void pio_usb_sof_service_due_frames() {
     }
 }
 
+#if (OGXM_BOARD == RP2350_USB_A)
+// Adapt the stable-line startup idea from felipearmat/OGX-Mini-improved.
+// Only sample GPIO before PIO owns the USB pins; never infer detach from
+// line levels during active transfers. Keep WebApp/Core0 work serviced.
+static void wait_for_host_attach(bool service_core0) {
+    constexpr uint32_t stable_ms = 40;
+    uint32_t high_since = 0;
+    bool high_seen = false;
+    while (true) {
+        if (service_core0) {
+            TaskQueue::Core0::process_tasks();
+        }
+        const uint32_t now = board_api::ms_since_boot();
+        if (gpio_get(PIO_USB_DP_PIN) || gpio_get(PIO_USB_DP_PIN + 1)) {
+            if (!high_seen) {
+                high_seen = true;
+                high_since = now;
+            } else if (now - high_since >= stable_ms) {
+                diag::event(now, "USB host attach stable 40ms");
+                return;
+            }
+        } else {
+            high_seen = false;
+        }
+        sleep_ms(5);
+    }
+}
+
+struct HostMountObservation {
+    uint32_t started = 0;
+    bool seen = false;
+    bool timeout_logged = false;
+
+    void poll(HostManager& manager) {
+        const uint32_t now = board_api::ms_since_boot();
+        if (manager.any_mounted()) {
+            if (!seen) {
+                diag::event(now, "USB host pad mounted");
+                seen = true;
+            }
+            return;
+        }
+        if (seen) {
+            seen = false;
+            timeout_logged = false;
+            started = now;
+        }
+        if (!timeout_logged && now - started >= 2500) {
+            diag::event(now, "USB host no pad after 2500ms");
+            timeout_logged = true;
+        }
+    }
+};
+
+static HostMountObservation s_host_mount_observation;
+#endif
+
 static void configure_pio_usb_host() {
     pio_usb_configuration_t pio_cfg = PIO_USB_CONFIG;
     pio_cfg.skip_alarm_pool = true;
@@ -89,6 +150,9 @@ static void configure_pio_usb_host() {
 static void pio_usb_host_loop_tick() {
     pio_usb_sof_service_due_frames();
     tuh_task();
+#if (OGXM_BOARD == RP2350_USB_A)
+    s_host_mount_observation.poll(HostManager::get_instance());
+#endif
 }
 
 namespace board_api_usbh {
@@ -121,14 +185,31 @@ void core1_task() {
 
     //Pico-PIO-USB will not reliably detect a hot plug on some boards,
     //monitor and init host stack after connection
+#if (OGXM_BOARD == RP2350_USB_A)
+    wait_for_host_attach(false);
+#else
     while(!board_api::usb::host_connected()) {
         sleep_ms(100);
     }
+#endif
 
     configure_pio_usb_host();
     board_api_usbh::suspend_line_irq();
+#if (OGXM_BOARD == RP2350_USB_A)
+    const bool host_started = tuh_init(BOARD_TUH_RHPORT);
+    diag::event(board_api::ms_since_boot(), "USB host init %s", host_started ? "OK" : "failed");
+    if (!host_started) {
+        // Do not service an uninitialized PIO host. Preserve WebApp if active.
+        while (true) { sleep_ms(100); }
+    }
+    s_host_mount_observation.started = board_api::ms_since_boot();
+#else
     tuh_init(BOARD_TUH_RHPORT);
+#endif
     pio_usb_sof_timer_start();
+#if (OGXM_BOARD == RP2350_USB_A)
+    diag::event(board_api::ms_since_boot(), "USB SOF %s", s_pio_usb_sof_hw_timer ? "timer" : "loop");
+#endif
 
     uint32_t tid_feedback = TaskQueue::Core1::get_new_task_id();
     TaskQueue::Core1::queue_delayed_task(tid_feedback, FEEDBACK_DELAY_MS, true,
@@ -140,6 +221,9 @@ void core1_task() {
         pio_usb_sof_service_due_frames();
         TaskQueue::Core1::process_tasks();
         tuh_task();
+#if (OGXM_BOARD == RP2350_USB_A)
+        s_host_mount_observation.poll(host_manager);
+#endif
     }
 }
 
@@ -169,6 +253,15 @@ void set_gp_check_timer(uint32_t task_id) {
 void standard::host_mounted(bool host_mounted) {
     static std::atomic<bool> tud_is_inited = false;
     board_api::set_led(host_mounted);
+
+#if (OGXM_BOARD == RP2350_USB_A)
+    // Diagnostic behavior: keep the host and console USB device alive for a
+    // normal unplug/replug. Intentional mode changes still save and reboot.
+    if (!host_mounted) {
+        diag::event(board_api::ms_since_boot(), "USB last pad removed; host stays up");
+        return;
+    }
+#endif
 
     DeviceDriverType dt = DeviceManager::get_instance().get_driver_type();
     if (dt == DeviceDriverType::PS1PS2 || dt == DeviceDriverType::GAMECUBE || dt == DeviceDriverType::DREAMCAST) {
@@ -234,6 +327,9 @@ void standard::run() {
         HostManager& host_manager = HostManager::get_instance();
         host_manager.initialize(_gamepads);
 
+#if (OGXM_BOARD == RP2350_USB_A)
+        wait_for_host_attach(true);
+#else
         while (!board_api::usb::host_connected()) {
             TaskQueue::Core0::process_tasks();
 #if defined(CONFIG_EN_RGB)
@@ -242,11 +338,16 @@ void standard::run() {
             sleep_ms(100);
 #endif
         }
+#endif
 
         configure_pio_usb_host();
         board_api_usbh::suspend_line_irq();
         tuh_init(BOARD_TUH_RHPORT);
         pio_usb_sof_timer_start();
+#if (OGXM_BOARD == RP2350_USB_A)
+        s_host_mount_observation.started = board_api::ms_since_boot();
+        diag::event(s_host_mount_observation.started, "USB GPIO mode host started");
+#endif
 
         uint32_t tid_feedback = TaskQueue::Core0::get_new_task_id();
         TaskQueue::Core0::queue_delayed_task(tid_feedback, FEEDBACK_DELAY_MS, true, [&host_manager]() {

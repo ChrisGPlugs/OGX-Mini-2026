@@ -62,7 +62,12 @@ TU_ATTR_ALWAYS_INLINE static inline Interface* get_itf_by_ep(uint8_t dev_addr, u
 
     for (auto& interface : device->interfaces)
     {
+#if (OGXM_BOARD == RP2350_USB_A)
+        if (interface.itf_num != INVALID_IDX &&
+            (interface.ep_in == ep_addr || interface.ep_out == ep_addr))
+#else
         if (interface.ep_in == ep_addr || interface.ep_out == ep_addr)
+#endif
         {
             return &interface;
         }
@@ -686,6 +691,10 @@ void close(uint8_t dev_addr)
             TU_LOG1("XInput unmounting\r\n");
             unmount_cb(dev_addr, i, &device->interfaces[i]);
             TU_LOG1("XInput unmount\r\n");
+#if (OGXM_BOARD == RP2350_USB_A)
+            // Host is no longer rebooted on unplug; discard the whole old pipe/session.
+            device->interfaces[i] = Interface{};
+#else
             device->interfaces[i].itf_num = 0xFF;
             device->interfaces[i].connected = false;
             device->interfaces[i].gip_power_sent = false;
@@ -698,6 +707,7 @@ void close(uint8_t dev_addr)
             device->interfaces[i].gip_init_attempts = 0;
             device->interfaces[i].gip_first_input = false;
             device->interfaces[i].gip_diag_last_ms = 0;
+#endif
         }
     }
 }

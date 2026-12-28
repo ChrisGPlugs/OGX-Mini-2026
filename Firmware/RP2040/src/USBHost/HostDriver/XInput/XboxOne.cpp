@@ -17,6 +17,16 @@ static constexpr uint32_t GUIDE_STALE_MS = 400u;
  */
 static constexpr uint32_t GUIDE_ORPHAN_MS = 5000u;
 
+#if (OGXM_BOARD == RP2350_USB_A)
+XboxOneHost::~XboxOneHost()
+{
+    usb_lifetime_.reset(); // queued timer callbacks may already have left the delayed queue
+    if (startup_task_id_ != 0)
+        TaskQueue::Core1::cancel_delayed_task(startup_task_id_);
+    cancel_guide_orphan();
+}
+#endif
+
 void XboxOneHost::initialize(Gamepad& gamepad, uint8_t address, uint8_t instance, const uint8_t* report_desc, uint16_t desc_len)
 {
     uint16_t vid = 0;
@@ -38,9 +48,18 @@ void XboxOneHost::initialize(Gamepad& gamepad, uint8_t address, uint8_t instance
      * LED could change but Guide stayed dark and no input (#27 / #87). */
     const uint8_t addr = address;
     const uint8_t inst = instance;
+#if (OGXM_BOARD == RP2350_USB_A)
+    startup_task_id_ = TaskQueue::Core1::get_new_task_id();
+    TaskQueue::Core1::queue_delayed_task(
+        startup_task_id_, 50, false,
+        [addr, inst, lifetime = std::weak_ptr<uint8_t>(usb_lifetime_)]() {
+            if (!lifetime.expired()) tuh_xinput::start_xboxone(addr, inst);
+        });
+#else
     TaskQueue::Core1::queue_delayed_task(
         TaskQueue::Core1::get_new_task_id(), 50, false,
         [addr, inst]() { tuh_xinput::start_xboxone(addr, inst); });
+#endif
 }
 
 static void map_gip_buttons(Gamepad& gamepad, const XboxOne::InReport* in_report, Gamepad::PadIn& gp_in,
@@ -110,7 +129,12 @@ void XboxOneHost::schedule_guide_orphan_clear(Gamepad& gamepad)
     guide_orphan_task_id_ = TaskQueue::Core1::get_new_task_id();
     TaskQueue::Core1::queue_delayed_task(
         guide_orphan_task_id_, GUIDE_ORPHAN_MS, false,
+#if (OGXM_BOARD == RP2350_USB_A)
+        [this, gp, gen, lifetime = std::weak_ptr<uint8_t>(usb_lifetime_)]() {
+            if (lifetime.expired()) return;
+#else
         [this, gp, gen]() {
+#endif
             guide_orphan_task_id_ = 0;
             if (gen != guide_orphan_gen_ || !guide_pressed_)
             {

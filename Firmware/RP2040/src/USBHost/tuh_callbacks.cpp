@@ -7,6 +7,7 @@
 
 #include "USBHost/HostDriver/XInput/tuh_xinput/tuh_xinput.h"
 #include "Board/board_api.h"
+#include "Board/Config.h"
 #include "Diagnostics/Diagnostics.h"
 #include "USBHost/HostManager.h"
 #include "OGXMini/OGXMini.h"
@@ -78,12 +79,28 @@ void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr) {
     }
 }
 
+#endif
+
+#if defined(CONFIG_OGXM_DEBUG) || (OGXM_BOARD == RP2350_USB_A)
 void tuh_mount_cb(uint8_t daddr) {
+#if defined(CONFIG_OGXM_DEBUG)
     GameSirCyclone2Trace::on_device_configured(daddr);
+#endif
+#if (OGXM_BOARD == RP2350_USB_A)
+    uint16_t vid = 0, pid = 0;
+    tuh_vid_pid_get(daddr, &vid, &pid);
+    diag::event(board_api::ms_since_boot(), "USB configured %u %04x:%04x",
+        unsigned(daddr), unsigned(vid), unsigned(pid));
+#endif
 }
 
 void tuh_umount_cb(uint8_t daddr) {
+#if defined(CONFIG_OGXM_DEBUG)
     GameSirCyclone2Trace::on_device_unmounted(daddr);
+#endif
+#if (OGXM_BOARD == RP2350_USB_A)
+    diag::event(board_api::ms_since_boot(), "USB device removed %u", unsigned(daddr));
+#endif
 }
 #endif
 
@@ -136,6 +153,9 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const* desc_re
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance) {
     HostManager& host_manager = HostManager::get_instance();
     host_manager.deinit_driver(HostManager::DriverClass::HID, dev_addr, instance);
+#if (OGXM_BOARD == RP2350_USB_A)
+    diag::event(board_api::ms_since_boot(), "USB HID unmount %u/%u", unsigned(dev_addr), unsigned(instance));
+#endif
     diag::usb_unmounted(dev_addr);
 
     if (!host_manager.any_mounted()) {
@@ -187,6 +207,9 @@ void tuh_xinput::unmount_cb(uint8_t dev_addr, uint8_t instance, const tuh_xinput
     (void)interface;
     HostManager& host_manager = HostManager::get_instance();
     host_manager.deinit_driver(HostManager::DriverClass::XINPUT, dev_addr, instance);
+#if (OGXM_BOARD == RP2350_USB_A)
+    diag::event(board_api::ms_since_boot(), "USB XInput unmount %u/%u", unsigned(dev_addr), unsigned(instance));
+#endif
     diag::usb_unmounted(dev_addr);
 
     if (!host_manager.any_mounted()) {

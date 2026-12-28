@@ -7,6 +7,15 @@
 #include "USBHost/HostDriver/XInput/Xbox360.h"
 #include "USBHost/HostDriver/XInput/XboxArcadeStick.h"
 
+#if (OGXM_BOARD == RP2350_USB_A)
+Xbox360Host::~Xbox360Host()
+{
+    usb_lifetime_.reset();
+    if (tid_keepalive_ != 0)
+        TaskQueue::Core1::cancel_delayed_task(tid_keepalive_);
+}
+#endif
+
 void Xbox360Host::initialize(Gamepad& gamepad, uint8_t address, uint8_t instance, const uint8_t* report_desc, uint16_t desc_len)
 {
     tuh_xinput::set_led(address, instance, idx_ + 1, true);
@@ -19,9 +28,16 @@ void Xbox360Host::initialize(Gamepad& gamepad, uint8_t address, uint8_t instance
     if (is_8bitdo)
     {
         tid_keepalive_ = TaskQueue::Core1::get_new_task_id();
+#if (OGXM_BOARD == RP2350_USB_A)
+        TaskQueue::Core1::queue_delayed_task(tid_keepalive_, 1000, true,
+            [address, instance, this, lifetime = std::weak_ptr<uint8_t>(usb_lifetime_)] {
+                if (!lifetime.expired()) tuh_xinput::set_led(address, instance, idx_ + 1, false);
+            });
+#else
         TaskQueue::Core1::queue_delayed_task(tid_keepalive_, 1000, true, [address, instance, this] {
             tuh_xinput::set_led(address, instance, idx_ + 1, false);
         });
+#endif
     }
 
     tuh_xinput::receive_report(address, instance);

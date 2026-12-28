@@ -632,6 +632,10 @@ public:
 				if (cleared_gamepad_idx < MAX_GAMEPADS)
 				{
 					ps4_composite_next_keepalive_ms_[cleared_gamepad_idx] = 0;
+#if (OGXM_BOARD == RP2350_USB_A)
+                    gamepads_[cleared_gamepad_idx]->reset_pad_in();
+                    gamepads_[cleared_gamepad_idx]->reset_pad_out();
+#endif
 					InputSlot::clear(cleared_gamepad_idx, "HostManager::deinit_driver");
 				}
 				device_slot.reset();
@@ -650,6 +654,10 @@ public:
 				}
 				if (!still_owns)
 				{
+#if (OGXM_BOARD == RP2350_USB_A)
+                    gamepads_[cleared_gamepad_idx]->reset_pad_in();
+                    gamepads_[cleared_gamepad_idx]->reset_pad_out();
+#endif
 					InputSlot::clear(cleared_gamepad_idx, "HostManager::deinit_driver iface");
 				}
 			}

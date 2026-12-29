@@ -11,6 +11,10 @@
 #include "USBHost/HostDriver/VictrixGambit/VictrixGambit.h"
 
 #include "Board/Config.h"
+#if (OGXM_BOARD == RP2350_USB_A)
+extern "C" void ogxm_gip_transfer_observe(uint8_t addr, uint8_t instance, bool failed);
+extern "C" void ogxm_gip_transfer_unmount(uint8_t addr, uint8_t instance);
+#endif
 #include "Diagnostics/Diagnostics.h"
 #include "Board/board_api.h"
 #include "Board/board_api_private/board_api_private.h"
@@ -477,6 +481,16 @@ static bool xfer_cb(uint8_t dev_addr, uint8_t ep_addr, xfer_result_t result, uin
     TU_VERIFY(instance != INVALID_IDX);
     
     const uint8_t dir = tu_edpt_dir(ep_addr);
+#if (OGXM_BOARD == RP2350_USB_A)
+    // Only standard, fully initialized GIP sessions. NAKs do not generate
+    // failed completions in the PIO host; a successful IN clears the streak.
+    if (dir == TUSB_DIR_IN && interface->dev_type == DevType::XBOXONE &&
+        !interface->gip_arcade_stick && !interface->gip_init_active &&
+        !interface->gip_init_failed && interface->gip_init_stage >= 5) {
+        if (result == XFER_RESULT_FAILED || result == XFER_RESULT_SUCCESS)
+            ogxm_gip_transfer_observe(dev_addr, instance, result == XFER_RESULT_FAILED);
+    }
+#endif
     if (dir == TUSB_DIR_OUT && interface->gip_init_pending)
         gip_init_result(interface, dev_addr, result == XFER_RESULT_SUCCESS, xferred_bytes);
 
@@ -692,6 +706,7 @@ void close(uint8_t dev_addr)
             unmount_cb(dev_addr, i, &device->interfaces[i]);
             TU_LOG1("XInput unmount\r\n");
 #if (OGXM_BOARD == RP2350_USB_A)
+            ogxm_gip_transfer_unmount(dev_addr, i);
             // Host is no longer rebooted on unplug; discard the whole old pipe/session.
             device->interfaces[i] = Interface{};
 #else

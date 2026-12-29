@@ -168,6 +168,15 @@ static PioTraceRecord s_pio_trace[PIO_TRACE_CAPACITY];
 static uint8_t s_trace_read = 0, s_trace_write = 0;
 static uint32_t s_trace_dropped = 0;
 static PioHostRecoveryPolicy s_recovery;
+static PioHostTransferRecoveryPolicy s_transfer_recovery;
+
+// These observers run in the TinyUSB host task, not in the SOF IRQ.
+extern "C" void ogxm_gip_transfer_observe(uint8_t addr, uint8_t instance, bool failed) {
+    s_transfer_recovery.observe(addr, instance, board_api::ms_since_boot(), failed);
+}
+extern "C" void ogxm_gip_transfer_unmount(uint8_t addr, uint8_t instance) {
+    s_transfer_recovery.unmount(addr, instance);
+}
 static bool s_recovery_host_alive = false;
 
 extern "C" void ogxm_pio_trace(uint8_t kind, uint8_t a, uint8_t b, uint8_t c) {
@@ -255,21 +264,38 @@ static bool start_recovery_host() {
 static void poll_pio_host_recovery(HostManager& manager) {
     drain_pio_trace();
     if (!s_recovery_host_alive || s_driver_reboot_pending.load()) return;
+    const uint32_t now = board_api::ms_since_boot();
     if (manager.any_mounted() || any_configured_host_device()) {
         if (s_recovery.waiting || s_recovery.retries)
-            diag::event(board_api::ms_since_boot(), "PIO configuration reached");
+            diag::event(now, "PIO configuration reached");
         s_recovery.configured();
-        return;
+        // Never restart a shared host for one failed controller in a multi-pad build.
+        if (MAX_GAMEPADS != 1 || !manager.any_mounted() ||
+            !s_transfer_recovery.due(now)) return;
+        if (!tuh_mounted(s_transfer_recovery.addr)) {
+            s_transfer_recovery.clear();
+            return;
+        }
+        const unsigned addr = s_transfer_recovery.addr;
+        const unsigned failures = s_transfer_recovery.failures;
+        if (!s_transfer_recovery.begin_retry(now)) {
+            diag::event(now, "GIP transfer recovery limit reached");
+            return;
+        }
+        diag::event(now, "GIP %u stale IN (%u failures)", addr, failures);
+        diag::event(now, "PIO transfer recovery attempt %u/2", unsigned(s_transfer_recovery.retries));
+    } else {
+        s_transfer_recovery.clear();
+        if (!s_recovery.due(now)) return;
+        if (!s_recovery.begin_retry(now)) {
+            diag::event(now, "PIO recovery limit reached");
+            return;
+        }
+        diag::event(now, "PIO recovery attempt %u/2", unsigned(s_recovery.retries));
     }
-    const uint32_t now = board_api::ms_since_boot();
-    if (!s_recovery.due(now)) return;
-    if (!s_recovery.begin_retry(now)) {
-        diag::event(now, "PIO recovery limit reached");
-        return;
-    }
-    diag::event(now, "PIO recovery attempt %u/2", unsigned(s_recovery.retries));
-    // Same owner core, outside all TinyUSB callbacks. No configured device
-    // is present: do not disturb a mounted or quietly idle controller.
+    // Same owner core, outside TinyUSB callbacks. Only an enumeration
+    // timeout or sustained failed configured GIP IN transactions can reach here.
+    // A quietly idle controller never qualifies.
     pio_usb_sof_timer_stop();
     if (!tuh_deinit(BOARD_TUH_RHPORT) || !ogxm_pio_release_host()) {
         diag::event(board_api::ms_since_boot(), "PIO recovery release failed");

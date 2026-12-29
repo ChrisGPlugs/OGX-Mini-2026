@@ -202,7 +202,7 @@ bool hybrid_installer::active() { return selected; }
     if (crc32(ogxm_hybrid_payload, HYBRID_IMAGE_SIZE) != HYBRID_IMAGE_CRC32)
         finish("FAIL: embedded image CRC mismatch. No ESP32 flash write.");
 
-    // Release the startup UART RX/TX mux on GPIO0/1 before routing UART0 to GPIO12/13.
+    // Release the startup UART RX/TX mux on GPIO0/1 before routing UART0 to the configured board pins.
     gpio_set_function(0, GPIO_FUNC_NULL);
     gpio_set_function(1, GPIO_FUNC_NULL);
     const loader_pi_pico_config_t cfg = {

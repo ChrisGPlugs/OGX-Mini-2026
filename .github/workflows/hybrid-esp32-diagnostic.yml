@@ -1,7 +1,7 @@
 name: DynaMight ESP32 and embedded installer
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-HybridInstaller]
+    branches: [ChrisGPlugs-NeoPixel-HybridInstaller, ChrisGPlugs-NeoPixel-HybridPackages]
     paths:
       - 'Firmware/external/patches/**'
       - 'Firmware/ESP32/**'

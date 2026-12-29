@@ -1,0 +1,37 @@
+# Hybrid firmware packages
+
+A matched package contains the RP2040 installer UF2 and the ESP32 combined BIN from
+the same commit. The generic Bluepad32 package also includes a standalone RP2040
+UF2 without the embedded ESP32 payload, and SHA-256 checksums.
+
+| Target | ESP32 image | Installer policy |
+| --- | --- | --- |
+| DYNAMIGHT_DVD_DONGLE | DynaMight-specific Bluepad32 build | Existing automatic development installer |
+| ESP32_BLUEPAD32_I2C | Generic Bluepad32 build (DynaMight flag OFF) | Manual confirmation only, pending hardware validation |
+| ESP32_BLUERETRO_I2C | Separate BlueRetro project | Not supported by the embedded installer |
+
+Use only the package matching the physical board and its pinout. The generic and
+DynaMight targets use different UART and I2C pin assignments. The installer checks
+the classic ESP32 chip type, 4 MiB flash capacity, embedded CRC and target MD5, but
+cannot identify the physical PCB. Do not use the Bluepad32 image on BlueRetro.
+
+## Generic manual installation
+
+1. Back up the ESP32 flash using the existing UART bridge and FirmwareManager
+   before first testing an installer. A combined image can overwrite ESP32 settings
+   and bonding data within the programmed region.
+2. Flash the board-specific ManualHybridInstaller UF2 onto the RP2040 in BOOTSEL.
+   A normal boot with MODESEL released does not program the ESP32.
+3. Power off. Hold MODESEL while connecting power and keep it held for at least
+   three seconds; release when the installer is armed.
+4. Hold MODESEL again for at least one second to confirm programming. Monitor
+   the USB CDC status, and do not interrupt power during erase, write or verification.
+5. Once PASS is reported, power-cycle with MODESEL released.
+6. A subsequent manual invocation should detect a matching ESP32 payload and skip
+   rewriting it. The standalone RP2040 UF2 and standalone ESP32 BIN are available
+   for independent recovery using the UART bridge.
+
+BlueRetro's RP2040 code uses I2C address 0x50 and 16-byte input packets, unlike
+Bluepad32 (address 0x01 and 32-byte input packets). Its ESP32 firmware is a
+separate submodule (Firmware/ESP32_Blueretro). A separate compatible image,
+validated flash layout and installer activation path are required before adding it.

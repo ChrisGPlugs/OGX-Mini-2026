@@ -10,7 +10,7 @@ image = (out / "payload.bin").read_bytes()
 # partition table at 0x8000. Require word alignment for ESP Serial Flasher.
 if not (0x10000 < len(image) <= 0x180000 and len(image) % 4 == 0
         and image[0x1000] == 0xE9 and image[0x8000:0x8002] == b"\xaa\x50"):
-    sys.exit("Not a supported DynaMight merged ESP32 image")
+    sys.exit("Not a supported merged classic ESP32 image")
 (out / "hybrid_payload.h").write_text(
     "#pragma once\n"
     f"#define HYBRID_IMAGE_SIZE {len(image)}u\n"

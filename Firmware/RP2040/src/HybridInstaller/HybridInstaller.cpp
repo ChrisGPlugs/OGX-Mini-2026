@@ -5,10 +5,10 @@
 #include "pi_pico_port.h"
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
+#include "hardware/watchdog.h"
 #if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
 #include "hardware/flash.h"
 #include "hardware/sync.h"
-#include "hardware/watchdog.h"
 #include "hardware/regs/addressmap.h"
 #endif
 #include "tusb.h"
@@ -65,7 +65,7 @@ void message(const char* text) {
 [[noreturn]] void finish(const char* text) {
     message(text);
     // No automatic retry, no normal boot after a failed or partial write.
-    // Power-cycle (released MODESEL) after success, or re-enter to recover.
+    // Power-cycle or re-enter the installer/bridge to recover from failure.
     while (true) {
         poll_usb();
         sleep_ms(10);
@@ -120,19 +120,25 @@ bool mark_done() {
 [[noreturn]] void success(const char* text) {
 #if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
     if (!mark_done()) finish("FAIL: ESP32 verified but RP2040 completion marker could not be saved.");
-    if (automatic) {
-        message(text);
-        const auto start = get_absolute_time();
-        while (absolute_time_diff_us(start, get_absolute_time()) < 3000000) {
-            poll_usb();
-            sleep_ms(10);
-        }
-        // Core1 has not started; reboot only after durable completion.
-        watchdog_reboot(0, 0, 0);
-        while (true) tight_loop_contents();
-    }
 #endif
-    finish(text);
+    message(text);
+    // Leave CDC status available for at least three seconds with MODESEL
+    // continuously released. A held confirmation button (or switch bounce)
+    // must not select the UART bridge/installer when the RP2040 restarts.
+    auto released_since = get_absolute_time();
+    for (;;) {
+        if (!gpio_get(MODE_SEL_PIN)) {
+            released_since = get_absolute_time();
+        } else if (absolute_time_diff_us(released_since, get_absolute_time()) >= 3000000) {
+            break;
+        }
+        poll_usb();
+        sleep_ms(10);
+    }
+    // Core1 has not started; normal board initialization on reboot selects
+    // the saved output mode and resets the ESP32 with its BOOT pin high.
+    watchdog_reboot(0, 0, 0);
+    while (true) tight_loop_contents();
 }
 
 [[noreturn]] void fail(const char* stage, esp_loader_error_t err) {
@@ -234,7 +240,7 @@ bool hybrid_installer::active() { return selected; }
     const auto* digest = reinterpret_cast<const uint8_t*>(HYBRID_IMAGE_MD5);
     err = esp_loader_flash_verify_known_md5(0, HYBRID_IMAGE_SIZE, digest);
     if (err == ESP_LOADER_SUCCESS)
-        success(automatic ? "PASS: ESP32 image already matches. Rebooting normally." : "PASS: ESP32 image already matches. Power-cycle normally.");
+        success("PASS: ESP32 image already matches. Release MODESEL; automatic reboot in 3 seconds.");
     if (err != ESP_LOADER_ERROR_INVALID_MD5) fail("pre-write verification", err);
 
     message("Erasing image sectors. Do not unplug.");
@@ -263,5 +269,5 @@ bool hybrid_installer::active() { return selected; }
     if (err != ESP_LOADER_SUCCESS) fail("post-write verification", err);
     err = esp_loader_flash_finish(false);
     if (err != ESP_LOADER_SUCCESS) fail("flash finish", err);
-    success("PASS: ESP32 programmed and verified. Boot normally with MODESEL released.");
+    success("PASS: ESP32 programmed and verified. Release MODESEL; automatic reboot in 3 seconds.");
 }

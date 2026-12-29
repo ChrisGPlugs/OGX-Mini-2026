@@ -25,8 +25,8 @@ cannot identify the physical PCB. Do not use the Bluepad32 image on BlueRetro.
 3. Power off. Hold MODESEL while connecting power and keep it held for at least
    three seconds; release when the installer is armed.
 4. Hold MODESEL again for at least one second to confirm programming. Monitor
-   the USB CDC status, and do not interrupt power during erase, write or verification.
-5. Once PASS is reported, power-cycle with MODESEL released.
+   the USB CDC status, release MODESEL after confirmation, and do not interrupt power during erase, write or verification.
+5. Once PASS is reported, keep MODESEL released. After three seconds of continuous release, the RP2040 automatically reboots into the saved output mode and resets the ESP32. A failed update remains in CDC status for recovery.
 6. A subsequent manual invocation should detect a matching ESP32 payload and skip
    rewriting it. The standalone RP2040 UF2 and standalone ESP32 BIN are available
    for independent recovery using the UART bridge.

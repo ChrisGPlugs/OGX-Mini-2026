@@ -19,7 +19,10 @@ The later Xbox 1708/1914 Bluetooth fixes were tested on DynaMight. Public prerel
   existing manual USB/UART bridge, usable for recovery with esptool.
 - Hold MODESEL for at least **3 seconds** on power-up: installer mode.
   Release the button, then press and hold again for one second to confirm.
-  No erase/write in manual mode until this second deliberate press.
+  No erase/write in manual mode until this second deliberate press. Release
+  MODESEL after confirmation. After a verified match/write, the RP2040
+  reports PASS and automatically reboots after three seconds of continuous
+  MODESEL release, restoring the saved output mode. A failure remains in CDC.
 
 The installer presents a USB CDC serial port for repeated text status,
 which you can monitor with a serial terminal. DTR/RTS and host line
@@ -29,7 +32,7 @@ confirmation press if desired. Do not remove power during programming.
 The V2.2 WS2812B and suggested V2.1 retrofit are wired to **ESP32 GPIO4**:
 the ROM/stub cannot render updater colours. A retained pixel colour is not
 proof of progress or success. The serial status is authoritative; after
-successful verification and a normal power-cycle the ESP32 resumes
+successful verification and automatic reboot the ESP32 resumes
 NeoPixel control. If a future revision has an independently RP-controlled
 pixel, the installer can expose progress colours (amber waiting, blue
 writing, green pass, red failure) without relying on the target MCU.

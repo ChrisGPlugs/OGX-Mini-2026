@@ -108,7 +108,7 @@ The interactive script `scripts/build.ps1` checks the same tools and prints thes
 ### Fresh clone (recommended)
 
 ```bash
-git clone --recursive https://github.com/MegaCadeDev/OGX-Mini-2026.git
+git clone --recursive --branch ChrisGPlugs-NeoPixel-PicoW https://github.com/ChrisGPlugs/OGX-Mini-2026.git
 cd OGX-Mini-2026
 ```
 

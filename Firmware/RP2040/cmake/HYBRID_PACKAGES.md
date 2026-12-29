@@ -1,12 +1,12 @@
 # Hybrid firmware packages
 
 A matched package contains the RP2040 installer UF2 and the ESP32 combined BIN from
-the same commit. The generic Bluepad32 package also includes a standalone RP2040
-UF2 without the embedded ESP32 payload, and SHA-256 checksums.
+the same commit. Public DynaMight and generic Bluepad32 packages also include a standalone RP2040
+UF2 without the embedded ESP32 payload, a flasher licence and SHA-256 checksums.
 
 | Target | ESP32 image | Installer policy |
 | --- | --- | --- |
-| DYNAMIGHT_DVD_DONGLE | DynaMight-specific Bluepad32 build | Existing automatic development installer |
+| DYNAMIGHT_DVD_DONGLE | DynaMight-specific Bluepad32 build | Manual confirmation in public releases; automatic installer in development CI only |
 | ESP32_BLUEPAD32_I2C | Generic Bluepad32 build (DynaMight flag OFF) | Manual confirmation only, pending hardware validation |
 | ESP32_BLUERETRO_I2C | Separate BlueRetro project | Not supported by the embedded installer |
 
@@ -15,10 +15,10 @@ DynaMight targets use different UART and I2C pin assignments. The installer chec
 the classic ESP32 chip type, 4 MiB flash capacity, embedded CRC and target MD5, but
 cannot identify the physical PCB. Do not use the Bluepad32 image on BlueRetro.
 
-## Generic manual installation
+## Manual installation (public packages)
 
 1. Back up the ESP32 flash using the existing UART bridge and FirmwareManager
-   before first testing an installer. A combined image can overwrite ESP32 settings
+   before using an installer. A combined image can overwrite ESP32 settings
    and bonding data within the programmed region.
 2. Flash the board-specific ManualHybridInstaller UF2 onto the RP2040 in BOOTSEL.
    A normal boot with MODESEL released does not program the ESP32.

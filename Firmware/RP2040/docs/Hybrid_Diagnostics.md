@@ -15,7 +15,4 @@ map, command and PnP events are forwarded to the existing RP2040 event ring.
 Events are best-effort; bursts or bus congestion may drop trace records.
 A 2.5-second freshness limit suppresses stale controller entries.
 
-Test with PS5 (identity, input, battery, mode changes), Xbox 1708 (pairing
-failure, security and HID events), then disconnect: controller list should
-clear. The automatic installer includes both matched firmware images.
-This is instrumentation only: no further Bluetooth policy fixes.
+For regression tests, verify PS5 identity/input/battery where reported, Xbox 1708/1914 pairing and HID events, and that the controller list clears after disconnect. The matched installer includes both firmware images; public packages use manual confirmation. Diagnostic exports are best-effort and should be reviewed before sharing.

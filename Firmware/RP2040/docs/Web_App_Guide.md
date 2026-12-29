@@ -1,6 +1,6 @@
 # Web app guide: checking a controller and sending a diagnostics report
 
-The [web app](https://megacadedev.github.io/OGX-Mini-2026-WebApp/) changes mappings and deadzones, and it is also the easiest way to see what the adapter receives from a controller. Its **Diagnostics** panel shows how well each controller's link is doing, and **Generate log report** saves a file to attach when [opening a support issue](Support_Issue_Requirements.md).
+The [web app](https://chrisgplugs.github.io/OGX-Mini-2026-WebApp/) changes mappings and deadzones, and it is also the easiest way to see what the adapter receives from a controller. Its **Diagnostics** panel shows how well each controller's link is doing, and **Generate log report** saves a file to attach when [opening a support issue](Support_Issue_Requirements.md).
 
 **Related**
 

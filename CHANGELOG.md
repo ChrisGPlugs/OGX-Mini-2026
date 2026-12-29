@@ -1,5 +1,19 @@
 # Changelog / Version history
 
+## v1.1.0-pre.1 — ChrisGPlugs NeoPixel fork
+
+First independently versioned prerelease, based on MegaCadeDev v1.0.0.13a.
+
+- Configurable NeoPixel status, persistent colour and brightness settings.
+- Fork-aware versioned settings, build identity and diagnostic reporting.
+- Xbox 1708/1914 Bluetooth connection fixes and PIO/DMA release improvements.
+- DynaMight support, matched manual ESP32 installer and diagnostics; generic Bluepad32 installer is build-tested only.
+- RP2350-USB-A wired reconnection remains a known limitation; experimental host recovery changes are excluded.
+
+See [prerelease notes](docs/NEOPIXEL_PRERELEASE.md) for hardware coverage, installation and limitations.
+
+## Inherited upstream history
+
 Features and fixes added in this fork. For the latest firmware improvements (PS3, XInput, latency, **SteamOS / Bazzite (STEAM mode — DualSense emulation + touchpad mouse)**, **Pico W Bluetooth / DS4 Classic BT**, **Xbox Series BLE disconnect reboot**, **Switch 2 Pro + Joy-Con 2 BLE**, **Steam Controller 2026 (Triton) BLE**, **DualShock 3 USB→BT auto-pair (`0xF5`)**, **Waveshare RP2350-USB-A wired host fixes (Switch Pro, PS3, Xbox 360 receiver, Razer Atrox XBO)**, **PS3 / PS4 motion passthrough**, etc.), see [Firmware/RP2040/docs/IMPROVEMENTS.md](Firmware/RP2040/docs/IMPROVEMENTS.md).
 
 ---

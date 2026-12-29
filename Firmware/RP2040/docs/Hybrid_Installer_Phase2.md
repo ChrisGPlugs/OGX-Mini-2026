@@ -1,7 +1,7 @@
 # DynaMight embedded installer (experimental)
 
 The same UF2 contains normal OGX-Mini RP2040 firmware and the matching
-ESP32 combined binary. The experimental hybrid workflow now enables the
+ESP32 combined binary. Public packages include a manual installer, standalone UF2 and ESP32 BIN. See [Hybrid packages](../cmake/HYBRID_PACKAGES.md). The experimental hybrid workflow now enables the
 dev-only `OGXM_HYBRID_AUTOMATIC_UPDATE` flag (OFF by default for normal builds).
 On first boot after loading the UF2, if MODESEL is released, it enters
 installer mode automatically, verifies the ESP32 image and writes only if
@@ -9,8 +9,7 @@ different. On verified success it records completion in an isolated
 UF2-owned flash sector and reboots normally. Subsequent normal boots do not
 enter the ESP32 bootloader. Failure holds in CDC status until power-cycled;
 a short MODESEL press at boot bypasses the automatic updater for recovery.
-The current diagnostic also fixes the ESP32 WebApp mode allow-list; the
-Xbox 1708 issue remains unresolved.
+The later Xbox 1708/1914 Bluetooth fixes were tested on DynaMight. Public prereleases use manual confirmation only; the automatic update remains development-only.
 
 ## Boot choices
 

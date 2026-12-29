@@ -39,7 +39,7 @@ This document describes how OGX-Mini maps **input controllers** (USB host / Blue
 | **joystick_lx/ly, joystick_rx/ry** | Sticks (−32768 … +32767, center 0) |
 | **accel / gyro** | Motion (when input pad provides IMU) |
 
-**User remapping:** For most **USB output** modes, button and stick assignments can be changed in the [web app](https://megacadedev.github.io/OGX-Mini-2026-WebApp/) (saved profiles alter `Gamepad::MAP_*` fields). **GPIO output** modes and some specialty mappings use fixed defaults only (see [GPIO doc](GPIO_Output_Pinout_and_Mappings.md#changing-mappings)).
+**User remapping:** For most **USB output** modes, button and stick assignments can be changed in the [web app](https://chrisgplugs.github.io/OGX-Mini-2026-WebApp/) (saved profiles alter `Gamepad::MAP_*` fields). **GPIO output** modes and some specialty mappings use fixed defaults only (see [GPIO doc](GPIO_Output_Pinout_and_Mappings.md#changing-mappings)).
 
 **Source code index:** `Gamepad.h` (PadIn), `Bluepad32/Bluepad32.cpp` (BT → PadIn), `USBHost/HostDriver/*` (wired USB → PadIn), `USBDevice/DeviceDriver/*` and `Gamepad/*` GPIO drivers (PadIn → output).
 

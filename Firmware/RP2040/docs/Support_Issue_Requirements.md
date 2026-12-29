@@ -4,7 +4,7 @@
 
 Issues that omit the details below **may be closed without investigation**, or **support may be delayed** until the missing information is provided. Incomplete reports force guesswork; maintainer time is limited and reserved for reproducible, in-scope problems.
 
-Also read the [Support policy](../../../README.md#support-policy) in the main README. Out-of-scope boards or third-party controllers without donated/shipped hardware are routinely closed as out of scope even when details are complete.
+Also read the [Support policy](../../../README.md#support-policy) in the main README. Hardware coverage varies; community reports and tested PRs are welcome.
 
 **Related**
 
@@ -25,8 +25,8 @@ Also read the [Support policy](../../../README.md#support-policy) in the main RE
 |-----------|----------------|
 | Missing board, firmware version, or clear steps to reproduce | Issue **closed** or left waiting with a request for details (**delayed**) |
 | Vague “doesn’t work” with no expected vs actual behavior | **Closed** or delayed until clarified |
-| Third-party / unsupported pad with no donation or shipping agreement | **Closed** as out of scope |
-| Board not on the maintainer-tested list, asking for a fix without a PR | Directed to **clone → fix → PR**; issue may be **closed** |
+| Untested third-party pad | Community testing and reproducible evidence needed |
+| Untested board | Include exact board/pinout and test results; PRs welcome |
 | Controller bug with no VID/PID (when USB) and no mode | Delayed or closed until IDs and mode are supplied |
 | Mapping / “wrong buttons” with no adapter-side report capture | Delayed until [on-device capture](Adding_Supported_Controllers.md#step-2--capture-reports-on-the-adapter-required-for-driver-mapping) is attached |
 | **`Tools/controller_capture/` script output** (`controller_capture.py`, `hidraw_full_report_dump.py`, etc.) | **Closed or delayed** — PC script dumps **cannot be used** for mapping at this time |
@@ -38,7 +38,7 @@ Providing everything in the first post is the fastest path to a useful reply.
 ## Before you open an issue
 
 1. Confirm your **board** and **controller** are in scope under [Support policy](../../../README.md#support-policy).
-2. Check [open and closed issues](https://github.com/MegaCadeDev/OGX-Mini-2026/issues) for duplicates.
+2. Check [open and closed issues](https://github.com/ChrisGPlugs/OGX-Mini-2026/issues) for duplicates.
 3. Try a **known-good** path if possible (e.g. another first-party pad, Release build, default output mode).
 4. If you can fix it yourself (especially on non-maintainer boards), prefer a **pull request** over an issue asking for untested work.
 
@@ -126,7 +126,7 @@ Provide what applies; more evidence = faster triage.
 
 | Evidence | When |
 |----------|------|
-| **Diagnostics log report** from the web app ([how](Web_App_Guide.md#how-to-generate-a-report)) | Lag / stutter, disconnects, pairing, the adapter freezing or restarting — no serial adapter needed |
+| **Diagnostics log report** from the web app ([how](Web_App_Guide.md#how-to-generate-a-report)) | Lag / stutter, disconnects, pairing, the adapter freezing or restarting — export before a reset if possible; review before posting publicly |
 | Photo of the board (and USB host wiring if PIO USB / Feather) | Wiring / “not detecting” |
 | UART log from a **Debug** build | Mount failures, disconnects, BT pairing |
 | Video (short) of the failure | Timing / disconnect / LED behavior hard to describe |
@@ -154,7 +154,7 @@ If the pad is wireless on Pico W / Pico 2 W / RP2354:
 ## Feature requests / new board or controller support
 
 - State whether you can **test a PR** yourself.  
-- For maintainer-led work on unsupported hardware: confirm [Support policy](../../../README.md#support-policy) (donation earmarked for purchase, or shipping agreement).  
+- For maintainer-led work on unsupported hardware: confirm [Support policy](../../../README.md#support-policy).  
 - Prefer implementing it and opening a **pull request** — see [Adding_Supported_Controllers.md](Adding_Supported_Controllers.md).
 
 Issues that only say “please add X” with no hardware path and no PR are often closed.
@@ -214,8 +214,8 @@ Always / intermittent (describe):
 
 ### Scope check
 - [ ] I read the Support policy
-- [ ] My board is maintainer-supported **or** I am opening this for discussion / will submit a PR
-- [ ] My controller is first-party **or** I have arranged donation / shipping **or** I will implement support myself
+- [ ] I provided my exact board model and hardware test results
+- [ ] I provided the exact controller model and reproduction steps
 ```
 
 ---

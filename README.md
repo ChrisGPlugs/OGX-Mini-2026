@@ -1,60 +1,73 @@
 # OGX-Mini 2026 — ChrisGPlugs NeoPixel fork
 
-This experimental fork adds configurable RGB status LEDs and a DynaMight DVD dongle build target. See the [RGB status LED guide](Firmware/RP2040/docs/RGB_Status_LED.md) and [DynaMight guide](Firmware/RP2040/docs/DynaMight_DVD_Dongle.md). Firmware and hardware compatibility still require validation.
+An independent open-source firmware fork for RP2040/RP2350 gamepad adapters,
+based on [MegaCadeDev's OGX-Mini 2026](https://github.com/MegaCadeDev/OGX-Mini-2026),
+itself based on [wiredopposite's original OGX-Mini](https://github.com/wiredopposite/OGX-Mini).
+The fork uses its own version series, starting with **v1.1.0-pre.1**.
 
-- [NeoPixel firmware prereleases](https://github.com/ChrisGPlugs/OGX-Mini-2026/releases)
+- [Firmware prereleases](https://github.com/ChrisGPlugs/OGX-Mini-2026/releases)
 - [NeoPixel settings WebApp](https://chrisgplugs.github.io/OGX-Mini-2026-WebApp/) ([source](https://github.com/ChrisGPlugs/OGX-Mini-2026-WebApp))
-- [Upstream MegaCadeDev firmware](https://github.com/MegaCadeDev/OGX-Mini-2026) — the original project support policy and donation links below belong to the upstream maintainer.
+- [Report a firmware issue](https://github.com/ChrisGPlugs/OGX-Mini-2026/issues)
+- [Changelog](CHANGELOG.md)
+
+## What's new in the NeoPixel fork
+
+- Configurable WS2812B colour, brightness and status indication on supported boards.
+  See [RGB status LED guide](Firmware/RP2040/docs/RGB_Status_LED.md).
+- Versioned settings storage, fork identity, internal commit/build identification
+  and exportable diagnostics.
+- Targeted Xbox 1708/1914 Bluetooth compatibility fixes and safe PIO/DMA release.
+- DynaMight DVD dongle support, matched firmware packages and ESP32 diagnostics.
+  See [DynaMight guide](Firmware/RP2040/docs/DynaMight_DVD_Dongle.md).
+- Generic Bluepad32 RP2040/ESP32 manual installer (compiled; hardware validation pending).
+  See [Hybrid packages](Firmware/RP2040/cmake/HYBRID_PACKAGES.md).
+
+### Installing firmware
+
+Choose the exact board target from the [prereleases](https://github.com/ChrisGPlugs/OGX-Mini-2026/releases).
+Each UF2 and hybrid ZIP carries the commit ID; verify against SHA256SUMS.txt if needed.
+For DynaMight or generic Bluepad32 hybrid boards, use the board-specific ZIP,
+which contains the standalone RP2040 UF2, matched ESP32 BIN and a manual installer
+UF2. The installer never writes the ESP32 on normal boot; hold MODESEL at startup
+for at least 3 seconds, release, then hold again for 1 second to confirm. Back up
+the ESP32 first. See the included installation guide. BlueRetro has a different
+firmware and is not supported by this updater.
 
 ### Builds and releases
 
-Pushes and pull requests targeting `ChrisGPlugs-NeoPixel-PicoW` run firmware rules, RGB and pin tests, the companion protocol contract comparison, and builds for Pico W, Pico 2 W, RP2040-Zero and DynaMight. In **Actions → Build and Release → Run workflow**, select an individual board or `ALL` to download build artifacts without publishing. Select `publish_release` to build all 15 targets and publish a NeoPixel prerelease only after all checks and builds pass. DynaMight releases include the matching ESP32 binary. Do not flash that binary onto unrelated hardware.
-
-
-**Support development** — If this firmware helps you, consider **[donating on Ko-fi](https://ko-fi.com/megacadedev)**. Donations fund hardware I can test on (see [Support policy](#support-policy)).
+Pushes and pull requests targeting `ChrisGPlugs-NeoPixel-PicoW` run firmware rules,
+settings/timing/RGB tests, the companion protocol contract comparison and selected
+board builds. In **Actions → Build and Release → Run workflow**, select one board
+or `ALL` for artifacts, or explicitly select `publish_release` on the main
+NeoPixel branch to build every target and publish a prerelease only after all
+checks pass. Public packages use manual-confirmation installers; the DynaMight
+automatic updater remains development-only.
 
 ---
 
 ![OGX-Mini Boards](images/logo.png "OGX-Mini Boards")
 
-Firmware for the RP2040/RP2350, capable of emulating gamepads for several game consoles. The tree **builds** for many board targets from the original project (Adafruit Feather USB Host, Pi Pico / Pico 2 / Pico W / Pico 2 W, Waveshare RP2040-Zero / RP2350-USB-A / RP2350-Zero, Seeed XIAO RP2040, RP2354, Pico/ESP32 hybrid, 4-Channel RP2040-Zero, and others). **Maintainer testing and issue support** are limited to the boards listed in [Support policy](#support-policy).
+Firmware for the RP2040/RP2350, capable of emulating gamepads for several game consoles. The tree targets many boards from the original project (Adafruit Feather USB Host, Pi Pico / Pico 2 / Pico W / Pico 2 W, Waveshare RP2040-Zero / RP2350-USB-A / RP2350-Zero, Seeed XIAO RP2040, RP2354, Pico/ESP32 hybrid, 4-Channel RP2040-Zero, and others). **Fork hardware validation and issue guidance** are limited to the boards listed in [Support policy](#support-policy).
 
 ## Support policy
 
-Development focuses on **first-party controllers** that can be tested on hardware I own.
+This is a community prerelease, not an official upstream release. Hardware
+validation for this fork has concentrated on **Raspberry Pi Pico W, Pico 2 W
+and DynaMight DVD Dongle**, using Xbox 1708 and 1914 and selected PlayStation
+controllers. The **Waveshare RP2350-USB-A** was also tested with wired controllers,
+but repeated disconnect/reconnect and Xbox mode switching remain intermittent;
+press reset after reconnecting if necessary. Other builds retain inherited
+support but are not all independently hardware tested.
 
-### Controllers
-Going forward, maintainer work is limited to **first-party** pads (Microsoft, Sony, Nintendo, and other first-party models listed under [Supported devices](#supported-devices)), unless:
-- a **donation** is provided specifically to purchase that controller for testing, or
-- there is an **existing agreement** to ship hardware / boards that I already said I would support.
-
-Unsupported third-party controllers will not be diagnosed by guesswork without that hardware. Please do not open issues asking for speculative fixes for pads I do not have.
-
-### Boards
-I can only **test and maintain** these boards:
-
-- [Adafruit Feather USB Host](https://www.adafruit.com/product/5723)
-- Raspberry Pi **Pico W**
-- Raspberry Pi **Pico 2 W**
-- Waveshare **RP2350-USB-A**
-- **OGX Live**
-
-I cannot purchase and validate every board variant this repo builds for. For other boards (including RP2040-Zero, RP2350-Zero, XIAO, RP2354, ESP32 hybrids, 4-channel setups, and clones): **fork or clone this repository**, develop and test your patches on your hardware, and **open a pull request** so fixes can be merged here for everyone. Maintainer-led work on an additional board still requires a **GitHub issue** plus a **donation earmarked for that board** (or shipped hardware under a prior agreement).
-
-Unofficial clones, random AliExpress spin-offs, or homebrew PCBs that only “look like” a supported board are **not** guaranteed to work and are out of scope for maintainer support (you may still flash and experiment at your own risk).
-
-### How to get help
-1. Confirm your controller and board are in scope above.
-2. Open a GitHub issue only after reading **[Support issue requirements](Firmware/RP2040/docs/Support_Issue_Requirements.md)** and including **every** required field. Incomplete reports **may be closed or delayed**.
-3. Out-of-scope **boards:** clone → fix → pull request. Out-of-scope **controllers:** arrange donation or shipment first — otherwise the request will be closed as out of scope.
+Please report reproducible issues on this fork, including the exact board,
+controller model, firmware version/commit, output mode, expected and actual
+behaviour, and steps to reproduce. Export the diagnostic JSON when possible,
+preferably while the issue is present and before resetting. Review reports
+before posting publicly. See [Support issue requirements](Firmware/RP2040/docs/Support_Issue_Requirements.md).
+Community testing and pull requests are welcome; support for every controller
+or board variant cannot be guaranteed.
 
 [**Visit the NeoPixel web app here**](https://chrisgplugs.github.io/OGX-Mini-2026-WebApp/) to change your mappings and deadzone settings. To pair the OGX-Mini with the web app via USB, plug your controller in, then connect it to your PC, hold **Start + Left Bumper + Right Bumper** to enter web app mode. Click "Connect via USB" in the web app and select the OGX-Mini. You can also pair via Bluetooth, no extra steps are needed in that case. The web app also shows each controller's link health and saves a diagnostics report to attach to support issues: see the [Web app guide](Firmware/RP2040/docs/Web_App_Guide.md). 
-
-[**Join the discord here!**](https://discord.gg/HhZuSaSc4)
-
-[**Follow on TikTok!**](https://www.tiktok.com/@ogxmini2026)
-
-[**Subscribe on YouTube!**](https://www.youtube.com/@ogxmini2026)
 
 ## Documentation
 
@@ -143,7 +156,7 @@ For the OUYA controller there is no Start+Select, the disconnection combo has be
 
 ## Supported devices
 
-**Maintainer-supported input** is **first-party** controllers (and paths listed below that are regularly tested). Other devices may still work via existing Bluepad32/USB host code; that does **not** mean new bugs for them will be investigated without hardware or a donation — see [Support policy](#support-policy).
+**Input compatibility:** The controller lists below describe inherited project support; not every device has been independently tested in this fork.
 
 ### Wired controllers (USB input)
 See [**Wired Controllers**](Firmware/RP2040/docs/Wired_Controllers.md) for a full list by driver type. The following work when the adapter is outputting to any supported platform (Xbox, Switch, XInput, PS3, DInput, **SteamOS / Bazzite**, **PS1/PS2**, **Dreamcast**, **GameCube**, **N64**, etc.):
@@ -227,16 +240,16 @@ Full technical detail: **[Firmware/RP2040/docs/IMPROVEMENTS.md](Firmware/RP2040/
       - Nunchuck
       - GameCube Controller
 
-**May work (Bluepad32 / community; not a focus for new maintainer issues without hardware or donation):**
+**May work (Bluepad32 / community; additional hardware validation needed):**
 - Steam (original SC)
 - **Steam Controller 2026 (Triton)** — BLE on Pico W / Pico 2 W / RP2354
 - Stadia
 - 8BitDo Ultimate Wireless (Switch layout)
-- **8BitDo Pro 2 / SN30 Pro** — if used, prefer **Switch** or **Android (D-input)** mode (not Windows/X-input). See [IMPROVEMENTS — 8BitDo Bluetooth](Firmware/RP2040/docs/IMPROVEMENTS.md#8bitdo-pro-2--sn30-pro--bluetooth-pico-w--pico-2-w). Out of scope for ongoing guesswork fixes ([#86](https://github.com/MegaCadeDev/OGX-Mini-2026/issues/86)).
+- **8BitDo Pro 2 / SN30 Pro** — if used, prefer **Switch** or **Android (D-input)** mode (not Windows/X-input). See [IMPROVEMENTS — 8BitDo Bluetooth](Firmware/RP2040/docs/IMPROVEMENTS.md#8bitdo-pro-2--sn30-pro--bluetooth-pico-w--pico-2-w). See upstream discussion ([#86](https://github.com/MegaCadeDev/OGX-Mini-2026/issues/86)).
 
 Please visit [**this page**](https://bluepad32.readthedocs.io/en/latest/supported_gamepads/) for a more comprehensive list of Bluepad32 gamepads and Bluetooth pairing instructions.
 
-# Features new to this fork
+# Inherited features from MegaCadeDev
 
 Version history and release notes are in **[CHANGELOG.md](CHANGELOG.md)**. For detailed firmware improvements — **PS3**, **XInput / XSM3**, **OG Xbox**, **PS2/OPL**, **latency**, **SteamOS / Bazzite (STEAM mode)**, **PS3 / PS4 motion passthrough**, **Pico W Bluetooth (DS4 Classic BT, BLE coexistence, Xbox Series BLE, Switch 2 Pro + Joy-Con 2 BLE, Steam Controller 2026 / Triton, DualShock 3 USB→BT auto-pair)**, **Pico W / Pico 2 W PIO USB wired unplug detection**, etc. — see **[Firmware/RP2040/docs/IMPROVEMENTS.md](Firmware/RP2040/docs/IMPROVEMENTS.md)**.
 
@@ -267,16 +280,16 @@ Highlights:
 
 - **Pico W / Pico 2 W — PIO USB wired unplug:** When you unplug the gamepad from the adapter’s USB host port, the firmware now **detects disconnect reliably** even though PIO USB owns D+/D− (GPIO line state often never shows a true “disconnected” idle). Detection uses **debounced** hints: **HCD port connect status**, **no TinyUSB configured device** (all `tuh_mounted` addresses), and **no host input reports** for a few seconds — so the TinyUSB/PIO host can **tear down**, **GPIO line IRQ monitoring** can resume, and **Bluetooth pairing** can work again without power-cycling or “shorting” the port. Details: [IMPROVEMENTS.md — Pico W PIO USB unplug](Firmware/RP2040/docs/IMPROVEMENTS.md#pico-w--pico-2-w--pio-usb-wired-controller-unplug-detection).
 
-*Note: Maintainer testing is on Feather / Pico W / Pico 2 W / Waveshare RP2350-USB-A / **OGX Live**. Other boards may not have been tested for every change — community PRs welcome.*
+*These are inherited upstream features and testing claims, not new validation results for the NeoPixel fork. Community tests are welcome.*
 
 ## Planned additions
 
-Roadmap items (original creator + this fork) and researched projects such as the Xbox One/Series wireless dongle: **[Planned_Additions.md](Firmware/RP2040/docs/Planned_Additions.md)**.
+Inherited roadmap items (original creator and MegaCadeDev) and researched projects such as the Xbox One/Series wireless dongle: **[Planned_Additions.md](Firmware/RP2040/docs/Planned_Additions.md)**.
 
 ## Hardware
 For Pi Pico, RP2040-Zero, 4 channel, and ESP32 configurations, please see the hardware folder for diagrams.
 
-I've designed a PCB for the RP2040-Zero so you can make a small form-factor adapter yourself. The gerber files, schematic, and BOM are in Hardware folder.
+The original OGX-Mini project includes an RP2040-Zero PCB for a small form-factor adapter. The gerber files, schematic, and BOM are in Hardware folder.
 
 <img src="images/OGX-Mini-rpzero-int.jpg" alt="OGX-Mini Boards" width="400">
 
@@ -286,7 +299,7 @@ Community guide (VID/PID, report capture, new host drivers, button mapping, Debu
 
 **Architecture:** New controllers get a **dedicated driver** by default. Do **not** modify an existing working driver to add a different pad — see [dedicated drivers](Firmware/RP2040/docs/Adding_Supported_Controllers.md#architecture-requirement--dedicated-drivers-for-new-controllers).
 
-Maintainer policy for first-party / donated hardware: [Support policy](#support-policy). Wired pad lists: [Wired Controllers](Firmware/RP2040/docs/Wired_Controllers.md). Victrix Gambit (wired GIP): [Victrix Gambit](Firmware/RP2040/docs/Victrix_Gambit.md). Flydigi APEX 4 (wired + BT modes): [Flydigi APEX 4 Wukong](Firmware/RP2040/docs/Flydigi_APEX4_Wukong.md). GameSir Cyclone 2 (wired + dongle + BT): [GameSir Cyclone 2](Firmware/RP2040/docs/GameSir_Cyclone2.md). GameSir G7 Pro (wired + Classic BT; press Home after USB): [GameSir G7 Pro](Firmware/RP2040/docs/GameSir_G7Pro.md).
+Fork support policy: [Support policy](#support-policy). Wired pad lists: [Wired Controllers](Firmware/RP2040/docs/Wired_Controllers.md). Victrix Gambit (wired GIP): [Victrix Gambit](Firmware/RP2040/docs/Victrix_Gambit.md). Flydigi APEX 4 (wired + BT modes): [Flydigi APEX 4 Wukong](Firmware/RP2040/docs/Flydigi_APEX4_Wukong.md). GameSir Cyclone 2 (wired + dongle + BT): [GameSir Cyclone 2](Firmware/RP2040/docs/GameSir_Cyclone2.md). GameSir G7 Pro (wired + Classic BT; press Home after USB): [GameSir G7 Pro](Firmware/RP2040/docs/GameSir_G7Pro.md).
 
 ## Build
 
@@ -298,7 +311,7 @@ Prerequisites: **git**, **Python 3**, **CMake** (≥ 3.13), **Ninja**, **arm-non
 
 #### Board options (OGXM_BOARD)
 
-**Maintainer-tested boards:** Adafruit Feather USB Host, Pico W, Pico 2 W, Waveshare RP2350-USB-A, **OGX Live** — see [Support policy](#support-policy). Other `OGXM_BOARD` values remain buildable for community use; please **clone, fix, and open a pull request** for those targets rather than expecting untested maintainer fixes. Clones and knock-offs are not supported.
+**Hardware validation:** See [Support policy](#support-policy) for this fork's tested hardware and known limitations. Other board options below are available for community testing.
 
 Use one of these values for **`OGXM_BOARD`** in a manual build, or pick the same board from the build script’s numbered list:
 
@@ -312,8 +325,10 @@ Use one of these values for **`OGXM_BOARD`** in a manual build, or pick the same
 - ```RP2040_XIAO``` (Seeed Studio XIAO RP2040)
 - ```RP2354``` (RP2350 + **Pi Radio Module 2** / CYW43439 — **Bluetooth** wireless controllers like **Pico 2 W**, plus PIO USB host on **GP0/GP1**, LED **GP25**)
 - ```ADAFRUIT_FEATHER``` use the board’s **USB Type-A** port for the controller; 5V enable is GPIO 18, D+/D− are GPIO 16/17. If the controller is not detected, plug it in **after** the board has booted and ensure the green 5V LED next to the USB-A port is on.)
-- ```ESP32_BLUEPAD32_I2C```
+- ```ESP32_BLUEPAD32_I2C``` (generic hybrid)
+- ```DYNAMIGHT_DVD_DONGLE``` (DynaMight hybrid)
 - ```ESP32_BLUERETRO_I2C``` 
+- ```OGX_LIVE```
 - ```EXTERNAL_4CH_I2C```
 
 You can also set ```MAX_GAMEPADS``` (1–4; default **1**). **Multi-controller use is not supported for most output modes** — see [Multi-controller builds](#multi-controller-builds-max_gamepads--1). **Optional:** ```OGXM_FIXED_DRIVER``` to lock output mode (e.g. ```XINPUT```, ```PS3```, ```STEAM```, ```PS4```); ```OGXM_FIXED_DRIVER_ALLOW_COMBOS=ON``` to keep combos when fixed. ```MAIN_LOOP_DELAY_US``` (default ```0```) sets main-loop delay for lower CPU use (e.g. ```250```).
@@ -324,7 +339,7 @@ CMake option **`-DMAX_GAMEPADS=2`** (or **3** / **4**) builds firmware that can 
 
 | Status | Output mode |
 |--------|-------------|
-| **Tested and supported** | **Wii U (GameCube Adapter)** — use **Start + Left Bumper + D-Pad Down**, or a fixed build with Wii U output. This is the **only** mode maintainer testing has confirmed for multi-controller use. |
+| **Tested and supported** | **Wii U (GameCube Adapter)** — use **Start + Left Bumper + D-Pad Down**, or a fixed build with Wii U output. This is the **only** mode upstream maintainer testing confirmed for multi-controller use. |
 | **Not supported** | **All other output modes** (XInput, Original Xbox, Switch Pro, PS3, PS4, SteamOS / Bazzite, DInput, PS Classic, GPIO modes, Web App, etc.) |
 
 A multi-pad build may still **compile** with other modes available in the combo list, but those modes are **not tested**, **not intended** for more than one controller at a time, and **not supported** for multi-player setups. Bugs, missing players, wrong port assignment, or console rejection are expected if you use them that way.
@@ -355,7 +370,7 @@ Build output (`.uf2`, `.elf`, etc.) is written to **`scripts/build/`**. To flash
 
 If you prefer to run CMake yourself or use an IDE (e.g. VSCode CMake Tools), use the same options the scripts pass. Example (Windows, Pico W, Release):
 ```
-git clone --recursive https://github.com/MegaCadeDev/OGX-Mini-2026.git
+git clone --recursive --branch ChrisGPlugs-NeoPixel-PicoW https://github.com/ChrisGPlugs/OGX-Mini-2026.git
 cd OGX-Mini-2026/Firmware/RP2040
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DOGXM_BOARD=PI_PICOW -DMAX_GAMEPADS=1
 cmake --build build
@@ -369,14 +384,16 @@ Documentation is organized by category in **[Firmware/RP2040/docs/README.md](Fir
 ### ESP32
 Please see the Hardware directory for a diagram showing how to hookup the ESP32 to your RP2040.
 
-You will need ESP-IDF v5.1, esptool, python3, and git installed. If you use VSCode, you can install the ESP-IDF extension and configure the project for ESP-IDF v5.1, it'll download everything for you and then you just click the build button at the bottom of the window.
+You will need ESP-IDF v5.4.2, esptool, python3, and git installed. If you use VSCode, you can install the ESP-IDF extension and configure the project for ESP-IDF v5.4.2, it'll download everything for you and then you just click the build button at the bottom of the window.
 
 When you build with ESP-IDF, Cmake will run a python script that copies the necessary BTStack files into the components directory, this is needed since BTStack isn't configured as an ESP-IDF component when you download it with git. 
 
 
-# Credit to the original creator [https://wiredopposite.github.io/](https://github.com/wiredopposite/OGX-Mini/tree/master) for the original base of the project!
+## Acknowledgements
 
-## Other projects that have helped enhance this fork
+Thanks to [wiredopposite](https://github.com/wiredopposite/OGX-Mini) for the original project, [MegaCadeDev](https://github.com/MegaCadeDev/OGX-Mini-2026) for the 2026 upstream fork, [DynaMight1124](https://github.com/DynaMight1124/OGX-Mini) for the DVD dongle hardware and programming approach, and [felipearmat](https://github.com/felipearmat/OGX-Mini-improved) for the PIO USB resource-release work. All existing upstream and dependency licences and attribution remain in place.
+
+## Other projects credited in the inherited firmware
 
 - **[Sakura-Research-Lab/OGX-Mini-2026-Testing](https://github.com/Sakura-Research-Lab/OGX-Mini-2026-Testing)** — OG Xbox Guide button (tap/hold IGR/shutdown), board support for RP2350_ZERO, RP2040_XIAO, RP2354, and 8BitDo XInput (Xbox 360) LED keepalive fix.
 - **[Joypad OS](https://github.com/joypad-ai/joypad-os)** — Reference for Xbox 360 (XSM3) authentication with retail consoles; XInput mode on 360 follows the same approach. Descriptors and XSM3 flow are aligned with joypad-os; single config, full XSM3 security string, init/verify in main loop; USB is initialized before Core1 so the 360 can enumerate while BT loads.

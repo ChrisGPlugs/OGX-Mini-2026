@@ -1,7 +1,8 @@
 name: Build and Release
 
 # Validate the NeoPixel development branch, build selected boards manually,
-# and publish complete prereleases only when explicitly requested.
+# and publish complete prereleases only when explicitly requested (manual dispatch
+# or a main-branch commit ending with the opt-in marker [publish prerelease]).
 
 on:
   push:
@@ -43,8 +44,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}-${{ github.event_name == 'workflow_dispatch' && (inputs.publish_release && 'release' || github.run_id) || github.event_name }}
-  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
+  group: build-${{ github.ref }}-${{ ((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && endsWith(github.event.head_commit.message, '[publish prerelease]'))) && 'release' || (github.event_name == 'workflow_dispatch' && github.run_id || github.event_name) }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' && !((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && endsWith(github.event.head_commit.message, '[publish prerelease]'))) }}
 
 jobs:
   # Rules learnt from bugs that only showed on hardware (.github/scripts/check_firmware_rules.py).
@@ -57,7 +58,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Check release branch
-        if: github.event_name == 'workflow_dispatch' && inputs.publish_release
+        if: ((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && endsWith(github.event.head_commit.message, '[publish prerelease]')))
         run: test "$GITHUB_REF" = refs/heads/ChrisGPlugs-NeoPixel-PicoW
 
       - name: Check firmware rules
@@ -110,7 +111,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(github.event_name == 'workflow_dispatch' && ((inputs.publish_release || inputs.board == 'ALL') && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board)) || (github.ref_name == 'ChrisGPlugs-NeoPixel-HybridInstaller' && '["RP2350_USB_A"]' || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]')) }}
+        board: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && endsWith(github.event.head_commit.message, '[publish prerelease]'))) && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || (github.event_name == 'workflow_dispatch' && (inputs.board == 'ALL' && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board))) || (github.ref_name == 'ChrisGPlugs-NeoPixel-HybridInstaller' && '["RP2350_USB_A"]' || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]')) }}
 
     steps:
       - name: Checkout
@@ -120,15 +121,11 @@ jobs:
         id: revision
         run: echo "short_sha=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout submodules
+      - name: Checkout firmware submodules
         run: |
-          if [[ "$GITHUB_REF_NAME" == "ChrisGPlugs-NeoPixel-HybridInstaller" && "${{ matrix.board }}" =~ ^(PI_PICO(2)?W|RP2350_USB_A)$ ]]; then
-            .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1 -- \
-              Firmware/external/bluepad32 Firmware/external/libfixmath \
-              Firmware/external/tinyusb Firmware/external/Pico-PIO-USB
-          else
-            .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1
-          fi
+          .github/scripts/retry.sh 5 10m -- git submodule update --init --recursive --depth 1 -- \
+            Firmware/external/bluepad32 Firmware/external/libfixmath \
+            Firmware/external/tinyusb Firmware/external/Pico-PIO-USB
 
       # apt-get install is the step seen hanging (10+ min) on runners. Each attempt: apt's own
       # network retries/timeouts, finish any install a killed attempt left half-configured, then
@@ -222,27 +219,62 @@ jobs:
           UF2_NAME="$(basename "$UF2" .uf2)"
           cp -v "$UF2" "$OUT_DIR/${UF2_NAME}-${GITHUB_SHA:0:7}.uf2"
 
-      - name: Build matching ESP32 firmware (DynaMight)
-        if: matrix.board == 'DYNAMIGHT_DVD_DONGLE'
+      - name: Build matching ESP32 firmware
+        if: matrix.board == 'DYNAMIGHT_DVD_DONGLE' || matrix.board == 'ESP32_BLUEPAD32_I2C'
+        env:
+          BOARD: ${{ matrix.board }}
         run: |
           set -euo pipefail
-          docker run --rm -v "$GITHUB_WORKSPACE:/project" -w /project/Firmware/ESP32 \
+          DYNAMIGHT=OFF
+          if [[ "$BOARD" == DYNAMIGHT_DVD_DONGLE ]]; then DYNAMIGHT=ON; fi
+          docker run --rm -e DYNAMIGHT="$DYNAMIGHT" -v "$GITHUB_WORKSPACE:/project" -w /project/Firmware/ESP32 \
             espressif/idf:v5.4.2 bash -ec '
               git config --global --add safe.directory "*"
-              idf.py -B /project/build-dynamight-esp32 -DOGXM_DYNAMIGHT_DVD_DONGLE=ON build
-              cd /project/build-dynamight-esp32
-              esptool.py --chip esp32 merge_bin -o /project/output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin @flash_args
+              idf.py -B /project/build-esp32 -DOGXM_DYNAMIGHT_DVD_DONGLE="$DYNAMIGHT" build
+              cd /project/build-esp32
+              esptool.py --chip esp32 merge_bin -o /project/output/esp32.combined.bin @flash_args
             '
-          test -s output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin
-          mv output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32.combined.bin \
-            "output/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-${GITHUB_SHA:0:7}.combined.bin"
+          test -s output/esp32.combined.bin
+          mv output/esp32.combined.bin "output/OGX-Mini-$BOARD-ESP32-${GITHUB_SHA:0:7}.combined.bin"
 
-      - name: Upload matching ESP32 artifact
-        if: matrix.board == 'DYNAMIGHT_DVD_DONGLE'
+      - name: Build manual hybrid installer and package
+        if: matrix.board == 'DYNAMIGHT_DVD_DONGLE' || matrix.board == 'ESP32_BLUEPAD32_I2C'
+        env:
+          BOARD: ${{ matrix.board }}
+        run: |
+          set -euo pipefail
+          .github/scripts/retry.sh 5 10m -- git clone --branch v1.9.0 --depth 1 https://github.com/espressif/esp-serial-flasher.git "$RUNNER_TEMP/esp-serial-flasher"
+          test "$(git -C "$RUNNER_TEMP/esp-serial-flasher" rev-parse HEAD)" = 42ec975a920b813437730c4b968372e3391cf046
+          IMAGE="$GITHUB_WORKSPACE/output/OGX-Mini-$BOARD-ESP32-${GITHUB_SHA:0:7}.combined.bin"
+          cmake -S Firmware/RP2040 -B build-installer -G Ninja \
+            -DPICO_SDK_PATH="$GITHUB_WORKSPACE/Firmware/external/pico-sdk" \
+            -DCMAKE_BUILD_TYPE=Release -DOGXM_BOARD="$BOARD" -DMAX_GAMEPADS=1 \
+            -DOGXM_HYBRID_ESP32_IMAGE="$IMAGE" -DOGXM_HYBRID_AUTOMATIC_UPDATE=OFF \
+            -DOGXM_ESP_SERIAL_FLASHER_DIR="$RUNNER_TEMP/esp-serial-flasher"
+          cmake --build build-installer
+          UF2=$(find build-installer -maxdepth 1 -name '*HybridInstaller.uf2' -print -quit)
+          ELF=$(find build-installer -maxdepth 1 -name '*HybridInstaller.elf' -print -quit)
+          test -s "$UF2"
+          test -s "$ELF"
+          python3 Firmware/RP2040/cmake/check_hybrid_uf2.py "$UF2" "$ELF" "$IMAGE" --manual
+          mkdir -p hybrid-package
+          cp "$UF2" "hybrid-package/$(basename "$UF2" .uf2)-Manual-${GITHUB_SHA:0:7}.uf2"
+          cp output/*.uf2 "$IMAGE" hybrid-package/
+          cp "$RUNNER_TEMP/esp-serial-flasher/LICENSE" hybrid-package/ESP-Serial-Flasher-LICENSE.txt
+          cp Firmware/RP2040/cmake/HYBRID_PACKAGES.md hybrid-package/INSTALLATION.md
+          (cd hybrid-package && sha256sum *.uf2 *.bin > SHA256SUMS.txt)
+          python3 -m zipfile -c "output/OGX-Mini-$BOARD-HybridPackage-${GITHUB_SHA:0:7}.zip" hybrid-package/*
+          cp hybrid-package/*HybridInstaller-Manual-*.uf2 output/
+
+      - name: Upload matching ESP32 and hybrid package artifacts
+        if: matrix.board == 'DYNAMIGHT_DVD_DONGLE' || matrix.board == 'ESP32_BLUEPAD32_I2C'
         uses: actions/upload-artifact@v4
         with:
-          name: esp32-DYNAMIGHT_DVD_DONGLE-${{ steps.revision.outputs.short_sha }}
-          path: output/*DYNAMIGHT_DVD_DONGLE-ESP32-${{ steps.revision.outputs.short_sha }}.combined.bin
+          name: hybrid-${{ matrix.board }}-${{ steps.revision.outputs.short_sha }}
+          path: |
+            output/*.combined.bin
+            output/*.zip
+            hybrid-package/ESP-Serial-Flasher-LICENSE.txt
           if-no-files-found: error
 
       - name: Upload UF2 artifact
@@ -255,7 +287,7 @@ jobs:
   release:
     name: Publish GitHub Release
     needs: [rules, build]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW'
+    if: ((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && endsWith(github.event.head_commit.message, '[publish prerelease]'))) && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW'
     permissions:
       contents: write
     runs-on: ubuntu-latest
@@ -275,11 +307,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p release-files
-          find artifacts -type f \( -name '*.uf2' -o -name '*.combined.bin' \) -exec cp -v {} release-files/ \;
+          find artifacts -type f \( -name '*.uf2' -o -name '*.combined.bin' -o -name '*.zip' -o -name 'ESP-Serial-Flasher-LICENSE.txt' \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
-          test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 15
+          test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 17
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          test -s "release-files/OGX-Mini-DYNAMIGHT_DVD_DONGLE-ESP32-${SHORT_SHA}.combined.bin"
+          for BOARD in DYNAMIGHT_DVD_DONGLE ESP32_BLUEPAD32_I2C; do
+            test -s "release-files/OGX-Mini-$BOARD-ESP32-${SHORT_SHA}.combined.bin"
+            test -s "release-files/OGX-Mini-$BOARD-HybridPackage-${SHORT_SHA}.zip"
+          done
+          (cd release-files && sha256sum *.uf2 *.bin *.zip > SHA256SUMS.txt)
 
           FW_VERSION=$(sed -n 's/^set(FW_VERSION "\(.*\)")/\1/p' Firmware/FWDefines.cmake | head -1)
           test -n "$FW_VERSION"
@@ -300,11 +336,11 @@ jobs:
             echo
             echo "- Branch: \`${BRANCH}\`"
             echo "- Commit: [\`${SHORT_SHA}\`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})"
-            echo "- Experimental NeoPixel prerelease: hardware validation required."
+            cat docs/NEOPIXEL_PRERELEASE.md
             echo
             echo "### Firmware files"
             echo
-            for f in release-files/*.uf2 release-files/*.combined.bin; do
+            for f in release-files/*.uf2 release-files/*.combined.bin release-files/*.zip; do
               echo "- \`$(basename "$f")\`"
             done
           } > release-notes.md
@@ -322,6 +358,9 @@ jobs:
           files: |
             release-files/*.uf2
             release-files/*.combined.bin
+            release-files/*.zip
+            release-files/SHA256SUMS.txt
+            release-files/ESP-Serial-Flasher-LICENSE.txt
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

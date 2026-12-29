@@ -26,6 +26,9 @@ cannot identify the physical PCB. Do not use the Bluepad32 image on BlueRetro.
    three seconds; release when the installer is armed.
 4. Hold MODESEL again for at least one second to confirm programming. Monitor
    the USB CDC status, release MODESEL after confirmation, and do not interrupt power during erase, write or verification.
+   The installer negotiates 460800 baud; if the pre-erase link checks fail,
+   it reconnects at 115200. The final PASS reports the speed and elapsed time
+   for a programmed image.
 5. Once PASS is reported, keep MODESEL released. After three seconds of continuous release, the RP2040 automatically reboots into the saved output mode and resets the ESP32. A failed update remains in CDC status for recovery.
 6. A subsequent manual invocation should detect a matching ESP32 payload and skip
    rewriting it. The standalone RP2040 UF2 and standalone ESP32 BIN are available

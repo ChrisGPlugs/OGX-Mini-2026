@@ -46,8 +46,12 @@ writing, green pass, red failure) without relying on the target MCU.
 - Embedded combined BIN gets build-time size/format checks and runtime CRC.
 - Verify exact ESP32 chip type and 4 MiB flash before modifying any sectors.
 - If target image already matches the embedded MD5, skip writes.
-- If not, write the image at offset zero at 115200 using Espressif's flasher
-  library, verify the full image MD5, then report PASS.
+- Connect at 115200, negotiate 460800 on the ESP32 stub and RP2040 UART,
+  validate flash capacity and pre-write MD5 communication. On failure reset
+  and reconnect at 115200 before erasing. After erase begins, any error holds
+  in CDC for recovery rather than automatically retrying. Write the image at
+  offset zero, verify the full image MD5, report baud and elapsed time, then
+  reboot after MODESEL release.
 - The RP2040 flash link boundary must remain below the reserved 48 KiB
   settings area. No changes to the settings format.
 - On failure, hold in installer mode with a diagnostic error. No automatic

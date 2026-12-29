@@ -1,6 +1,6 @@
 --- a/src/pio_usb_host.c
 +++ b/src/pio_usb_host.c
-@@ -14,6 +14,17 @@
+@@ -14,6 +14,19 @@
  #include "hardware/sync.h"
  #include "hardware/pio.h"
  #include "hardware/gpio.h"
@@ -8,6 +8,8 @@
 +#include "hardware/dma.h"
 +#include "pico/multicore.h"
 +#include "pico/time.h"
++#include "ogxm_pio_protocol.h"
++static ogxm_pio_protocol_stats_t ogxm_protocol;
 +extern void ogxm_pio_trace(uint8_t kind, uint8_t a, uint8_t b, uint8_t c);
 +static volatile bool ogxm_timer_owned;
 +static volatile bool ogxm_frame_busy;
@@ -18,11 +20,12 @@
  
  #include "pio_usb.h"
  #include "pio_usb_ll.h"
-@@ -64,6 +75,13 @@
+@@ -64,6 +77,14 @@
  
    pio_usb_bus_init(pp, c, root);
    root->mode = PIO_USB_MODE_HOST;
 +#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++  ++ogxm_protocol.host_starts;
 +  ogxm_claimed = true;
 +  ogxm_owner_core = get_core_num();
 +  ogxm_frame_busy = false;
@@ -32,7 +35,21 @@
  
    float const cpu_freq = (float)clock_get_hz(clk_sys);
    pio_calculate_clkdiv_from_float(cpu_freq / 48000000,
-@@ -222,6 +240,9 @@
+@@ -213,7 +234,12 @@
+ }
+ 
+ static bool __no_inline_not_in_flash_func(connection_check)(root_port_t *port) {
+-  if (pio_usb_bus_get_line_state(port) == PORT_PIN_SE0) {
++  const port_pin_status_t line = pio_usb_bus_get_line_state(port);
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++  ++ogxm_protocol.line_samples[line];
++  ogxm_protocol.last_line = line;
++#endif
++  if (line == PORT_PIN_SE0) {
+     busy_wait_1_us();
+ 
+     if (pio_usb_bus_get_line_state(port) == PORT_PIN_SE0) {
+@@ -222,6 +248,9 @@
        port->connected = false;
        port->suspended = true;
        port->ints |= PIO_USB_INTS_DISCONNECT_BITS;
@@ -42,7 +59,7 @@
  
        // failed/retired all queuing transfer in this root
        uint8_t root_idx = port - PIO_USB_ROOT_PORT(0);
-@@ -246,7 +267,11 @@
+@@ -246,7 +275,11 @@
  static int usb_in_transaction(pio_port_t *pp, endpoint_t *ep);
  static int usb_out_transaction(pio_port_t *pp, endpoint_t *ep);
  
@@ -54,7 +71,16 @@
    if (!timer_active) {
      return;
    }
-@@ -326,6 +351,9 @@
+@@ -321,11 +354,18 @@
+     root_port_t *root = PIO_USB_ROOT_PORT(root_idx);
+     if (root->initialized && !root->connected) {
+       port_pin_status_t const line_state = pio_usb_bus_get_line_state(root);
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ++ogxm_protocol.line_samples[line_state];
++      ogxm_protocol.last_line = line_state;
++#endif
+       if (line_state == PORT_PIN_FS_IDLE || line_state == PORT_PIN_LS_IDLE) {
+         root->is_fullspeed = (line_state == PORT_PIN_FS_IDLE);
          root->connected = true;
          root->suspended = true; // need a bus reset before operating
          root->ints |= PIO_USB_INTS_CONNECT_BITS;
@@ -64,13 +90,20 @@
        }
      }
    }
-@@ -347,6 +375,91 @@
+@@ -347,6 +387,98 @@
        pio_usb_ll_encode_tx_data(sof_packet, sizeof(sof_packet), sof_packet_encoded);
  }
  
 +#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
 +// Timer is the sole frame owner while active. In polling fallback, manual
 +// driver service calls share the same guard and cannot flood PIO with SOFs.
++void ogxm_pio_protocol_snapshot(ogxm_pio_protocol_stats_t* out) {
++  if (!out || get_core_num() != ogxm_owner_core) return;
++  const uint32_t irq = save_and_disable_interrupts();
++  *out = ogxm_protocol;
++  restore_interrupts(irq);
++}
++
 +void ogxm_pio_set_timer_owned(bool owned) {
 +  ogxm_timer_owned = owned;
 +  ogxm_last_frame_us = 0;
@@ -156,3 +189,171 @@
  static bool __no_inline_not_in_flash_func(sof_timer)(repeating_timer_t *_rt) {
    (void)_rt;
  
+@@ -366,6 +498,9 @@
+ void pio_usb_host_port_reset_start(uint8_t root_idx) {
+   root_port_t *root = PIO_USB_ROOT_PORT(root_idx);
+ 
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++  ++ogxm_protocol.reset_starts;
++#endif
+   // bus is not operating while in reset
+   root->suspended = true;
+ 
+@@ -386,6 +521,9 @@
+   gpio_set_outover(root->pin_dm,  GPIO_OVERRIDE_NORMAL);
+   busy_wait_us(100); // TODO check if this is neccessary
+ 
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++  ++ogxm_protocol.reset_ends;
++#endif
+   // bus back to operating
+   root->suspended = false;
+ }
+@@ -395,6 +533,10 @@
+     endpoint_t *ep = PIO_USB_ENDPOINT(ep_pool_idx);
+     if ((ep->root_idx == root_idx) && (ep->dev_addr == device_address) &&
+         ep->size) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ++ogxm_protocol.endpoint_closes;
++      ogxm_pio_trace(7, device_address, ep->ep_num, 0);
++#endif
+       ep->size = 0;
+       ep->has_transfer = false;
+     }
+@@ -429,6 +571,10 @@
+       ep->dev_addr = device_address;
+       ep->need_pre = need_pre;
+       ep->is_tx = (d->epaddr & 0x80) ? false : true; // host endpoint out is tx
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ++ogxm_protocol.endpoint_opens;
++      ogxm_pio_trace(6, device_address, d->epaddr, d->attr & 3);
++#endif
+       return true;
+     }
+   }
+@@ -518,22 +664,53 @@
+ 
+   int receive_len = pio_usb_bus_receive_packet_and_handshake(pp, USB_PID_ACK);
+   uint8_t const receive_pid = pp->usb_rx_buffer[1];
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++  const bool data_ep = (ep->ep_num & 0x0f) != 0;
++  ogxm_pio_in_counts_t* counts = data_ep ? &ogxm_protocol.data_in : &ogxm_protocol.control_in;
++  if (data_ep) {
++    ogxm_protocol.last_data_addr = ep->dev_addr;
++    ogxm_protocol.last_data_ep = ep->ep_num;
++  }
++#endif
+ 
+   if (receive_len >= 0) {
+     if (receive_pid == expect_pid) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ++counts->ok;
++#endif
+       memcpy(ep->app_buf, &pp->usb_rx_buffer[2], receive_len);
+       pio_usb_ll_transfer_continue(ep, receive_len);
+     } else {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ++counts->toggle_mismatch;
++      if (data_ep) {
++        ogxm_protocol.last_mismatch_expected = expect_pid;
++        ogxm_protocol.last_mismatch_received = receive_pid;
++      }
++#endif
+       // DATA0/1 mismatched, 0 for re-try next frame
+     }
+   } else if (receive_pid == USB_PID_NAK) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++counts->nak;
++#endif
+     // NAK try again next frame
+   } else if (receive_pid == USB_PID_STALL) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++counts->stall;
++#endif
+     pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_STALLED_BITS);
+   } else {
+     res = -1;
+     if ((pp->pio_usb_rx->irq & IRQ_RX_COMP_MASK) == 0) {
+       res = -2;
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ++counts->rx_incomplete;
++#endif
++    } else {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++      ++counts->other_error;
++#endif
+     }
+     pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_ERROR_BITS);
+   }
+@@ -563,12 +740,24 @@
+   uint8_t const receive_token = pp->usb_rx_buffer[1];
+ 
+   if (receive_token == USB_PID_ACK) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++ogxm_protocol.out_ok;
++#endif
+     pio_usb_ll_transfer_continue(ep, xact_len);
+   } else if (receive_token == USB_PID_NAK) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++ogxm_protocol.out_nak;
++#endif
+     // NAK try again next frame
+   } else if (receive_token == USB_PID_STALL) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++ogxm_protocol.out_stall;
++#endif
+     pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_STALLED_BITS);
+   } else {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++ogxm_protocol.out_error;
++#endif
+     pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_ERROR_BITS);
+   }
+ 
+@@ -601,9 +790,15 @@
+   ep->actual_len = 8;
+ 
+   if (pp->usb_rx_buffer[0] == USB_SYNC && pp->usb_rx_buffer[1] == USB_PID_ACK) {
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++ogxm_protocol.setup_ok;
++#endif
+     pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_COMPLETE_BITS);
+   } else {
+     res = -1;
++#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
++    ++ogxm_protocol.setup_error;
++#endif
+     pio_usb_ll_transfer_complete(ep, PIO_USB_INTS_ENDPOINT_ERROR_BITS);
+   }
+ 
+--- /dev/null
++++ b/src/ogxm_pio_protocol.h
+@@ -0,0 +1,28 @@
++#pragma once
++#include <stdint.h>
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++// Boot-lifetime counters. Host reinitialisation does not clear them.
++// No USB payload bytes or controller-button data are collected.
++typedef struct {
++    uint32_t ok, nak, stall, toggle_mismatch, rx_incomplete, other_error;
++} ogxm_pio_in_counts_t;
++typedef struct {
++    ogxm_pio_in_counts_t control_in, data_in;
++    uint32_t out_ok, out_nak, out_stall, out_error;
++    uint32_t setup_ok, setup_error;
++    uint32_t host_starts, endpoint_opens, endpoint_closes;
++    uint32_t reset_starts, reset_ends;
++    uint32_t line_samples[4]; // SE0, FS idle, LS idle, SE1
++    uint32_t last_line, last_data_addr, last_data_ep;
++    uint32_t last_mismatch_expected, last_mismatch_received;
++} ogxm_pio_protocol_stats_t;
++
++// Owner core only, outside a frame; copies with local IRQs disabled.
++void ogxm_pio_protocol_snapshot(ogxm_pio_protocol_stats_t* out);
++
++#ifdef __cplusplus
++}
++#endif

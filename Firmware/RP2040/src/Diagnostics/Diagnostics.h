@@ -3,6 +3,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
+#include "ogxm_pio_protocol.h"
+#endif
 #if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
 #include "HybridDiagWire.h"
 #endif
@@ -104,6 +107,11 @@ namespace diag {
     void inquiry_complete(uint32_t now_ms);
     // Each BLE advertising report: the LE scan is running (it shares the radio with the pads).
     void le_adv_report();
+
+#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
+    // Owner-core task publishes a low-level snapshot; never called by SOF IRQ.
+    void pio_protocol_sample(uint32_t now_ms, const ogxm_pio_protocol_stats_t& stats);
+#endif
 
     // ---- Wired USB controllers (USB host), by device address ----
     void usb_mounted(uint8_t address, uint32_t now_ms, uint16_t vid, uint16_t pid, uint16_t bcd_device,

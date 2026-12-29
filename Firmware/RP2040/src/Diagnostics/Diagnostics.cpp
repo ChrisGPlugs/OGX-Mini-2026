@@ -182,6 +182,22 @@ struct Persist {
     Event events[kEvents];
 };
 DIAG_PERSISTENT Persist s_p;
+#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
+// Separate RAM-only record: no change to settings, flash summaries or event layout.
+struct ProtocolSample {
+    uint32_t boot, ms, window_ms;
+    ogxm_pio_protocol_stats_t totals;
+    ogxm_pio_in_counts_t recent;
+};
+constexpr uint32_t kProtocolMagic = 0x50494f31; // PIO1
+struct ProtocolPersist {
+    volatile uint32_t magic;
+    ProtocolSample sample;
+};
+DIAG_PERSISTENT ProtocolPersist s_protocol_p;
+ProtocolSample s_previous_protocol{};
+bool s_previous_protocol_valid = false;
+#endif
 Event* const s_events = s_p.events;
 uint32_t& s_event_next = s_p.next;
 uint32_t& s_event_count = s_p.count;
@@ -299,6 +315,46 @@ struct Writer {
     }
 };
 
+#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
+void write_pio_in(Writer& w, const ogxm_pio_in_counts_t& c)
+{
+    w.raw("{\"ok\":%lu,\"nak\":%lu,\"stall\":%lu,\"toggle_mismatch\":%lu,"
+          "\"rx_incomplete\":%lu,\"other_error\":%lu}",
+          (unsigned long)c.ok, (unsigned long)c.nak, (unsigned long)c.stall,
+          (unsigned long)c.toggle_mismatch, (unsigned long)c.rx_incomplete,
+          (unsigned long)c.other_error);
+}
+void write_pio_protocol(Writer& w, const ProtocolSample& p)
+{
+    const auto& t = p.totals;
+    w.raw("{\"sample_ms\":%lu,\"recent_window_ms\":%lu,\"data_in\":",
+          (unsigned long)p.ms, (unsigned long)p.window_ms);
+    write_pio_in(w, t.data_in);
+    w.raw(",\"recent_data_in\":");
+    write_pio_in(w, p.recent);
+    w.raw(",\"control_in\":");
+    write_pio_in(w, t.control_in);
+    w.raw(",\"out\":{\"ok\":%lu,\"nak\":%lu,\"stall\":%lu,\"error\":%lu},"
+          "\"setup\":{\"ok\":%lu,\"error\":%lu}",
+          (unsigned long)t.out_ok, (unsigned long)t.out_nak,
+          (unsigned long)t.out_stall, (unsigned long)t.out_error,
+          (unsigned long)t.setup_ok, (unsigned long)t.setup_error);
+    w.raw(",\"host_starts\":%lu,\"endpoint_opens\":%lu,\"endpoint_closes\":%lu,"
+          "\"reset_starts\":%lu,\"reset_ends\":%lu",
+          (unsigned long)t.host_starts, (unsigned long)t.endpoint_opens,
+          (unsigned long)t.endpoint_closes, (unsigned long)t.reset_starts,
+          (unsigned long)t.reset_ends);
+    w.raw(",\"line_samples\":{\"se0\":%lu,\"fs_idle\":%lu,\"ls_idle\":%lu,\"se1\":%lu},"
+          "\"last_line\":%lu,\"last_data_addr\":%lu,\"last_data_ep\":%lu,"
+          "\"last_mismatch_expected_pid\":%lu,\"last_mismatch_received_pid\":%lu}",
+          (unsigned long)t.line_samples[0], (unsigned long)t.line_samples[1],
+          (unsigned long)t.line_samples[2], (unsigned long)t.line_samples[3],
+          (unsigned long)t.last_line, (unsigned long)t.last_data_addr,
+          (unsigned long)t.last_data_ep, (unsigned long)t.last_mismatch_expected,
+          (unsigned long)t.last_mismatch_received);
+}
+#endif
+
 void write_timing(Writer& w, const Timing& t)
 {
     uint32_t median = 0, late = 0;
@@ -357,6 +413,12 @@ void init(const BoardInfo& info)
         s_p.magic = kPersistMagic;
     }
     s_p.check = persist_check();
+#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
+    s_previous_protocol_valid = kept && s_protocol_p.magic == kProtocolMagic &&
+        s_protocol_p.sample.boot == s_p.boot - 1;
+    if (s_previous_protocol_valid) s_previous_protocol = s_protocol_p.sample;
+    s_protocol_p.magic = 0;
+#endif
     s_last_crash = CrashInfo{};
     s_last_crash_valid = s_last_crash_previous_boot = false;
     for (bool& v : s_sessions_valid) v = false;
@@ -390,6 +452,26 @@ void init(const BoardInfo& info)
     Lock l;
     s_info = board;
 }
+
+#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
+void pio_protocol_sample(uint32_t now_ms, const ogxm_pio_protocol_stats_t& stats)
+{
+    Lock l;
+    const bool prior = s_protocol_p.magic == kProtocolMagic;
+    const ogxm_pio_in_counts_t before = prior ? s_protocol_p.sample.totals.data_in : ogxm_pio_in_counts_t{};
+    const uint32_t before_ms = prior ? s_protocol_p.sample.ms : 0;
+    const auto& in = stats.data_in;
+    // All counters are uint32_t, so subtraction also handles wrap-around.
+    const ogxm_pio_in_counts_t recent{
+        in.ok - before.ok, in.nak - before.nak, in.stall - before.stall,
+        in.toggle_mismatch - before.toggle_mismatch,
+        in.rx_incomplete - before.rx_incomplete, in.other_error - before.other_error
+    };
+    s_protocol_p.magic = 0;
+    s_protocol_p.sample = ProtocolSample{s_p.boot, now_ms, now_ms - before_ms, stats, recent};
+    s_protocol_p.magic = kProtocolMagic;
+}
+#endif
 
 void event(uint32_t now_ms, const char* fmt, ...)
 {
@@ -1005,6 +1087,16 @@ size_t report_json(char* out, size_t out_len, uint32_t now_ms)
     }
     w.raw("]");
 
+#if defined(CONFIG_OGXM_BOARD_RP2350_USB_A)
+    if (s_protocol_p.magic == kProtocolMagic) {
+        w.raw(",\"pio_protocol\":");
+        write_pio_protocol(w, s_protocol_p.sample);
+    }
+    if (s_previous_protocol_valid) {
+        w.raw(",\"previous_pio_protocol\":");
+        write_pio_protocol(w, s_previous_protocol);
+    }
+#endif
     if (s_sessions_valid[0]) {
         w.raw(",\"previous_session\":");
         write_session(w, s_sessions[0]);

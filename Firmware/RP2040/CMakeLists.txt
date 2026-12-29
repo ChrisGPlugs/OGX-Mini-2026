@@ -665,7 +665,7 @@ endif()
 # builds after switching commits must report the actual checkout.
 set(OGXM_ID_VARIANT "Multi")
 if(OGXM_BOARD STREQUAL "RP2350_USB_A")
-    string(APPEND OGXM_ID_VARIANT "-PIOHostTransferRecovery")
+    string(APPEND OGXM_ID_VARIANT "-PIOHostProtocolTrace")
 endif()
 if(OGXM_FIXED_DRIVER)
     set(OGXM_ID_VARIANT "${OGXM_FIXED_DRIVER}-Fixed")

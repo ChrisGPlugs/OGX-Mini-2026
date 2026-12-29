@@ -178,6 +178,19 @@ extern "C" void ogxm_gip_transfer_unmount(uint8_t addr, uint8_t instance) {
     s_transfer_recovery.unmount(addr, instance);
 }
 static bool s_recovery_host_alive = false;
+static uint32_t s_protocol_last_sample_ms = 0;
+
+// A short owner-core IRQ-off copy; JSON formatting happens only on export.
+// Never take the diagnostics lock from a PIO frame interrupt.
+static void sample_pio_protocol(bool force = false) {
+    const uint32_t now = board_api::ms_since_boot();
+    if (!force && now - s_protocol_last_sample_ms < 1000) return;
+    ogxm_pio_protocol_stats_t stats{};
+    ogxm_pio_protocol_snapshot(&stats);
+    if (stats.host_starts == 0) return; // host not initialised
+    s_protocol_last_sample_ms = now;
+    diag::pio_protocol_sample(now, stats);
+}
 
 extern "C" void ogxm_pio_trace(uint8_t kind, uint8_t a, uint8_t b, uint8_t c) {
     const uint32_t irq = save_and_disable_interrupts();
@@ -219,6 +232,14 @@ static void drain_pio_trace() {
             case 5:
                 diag::event(r.ms, "USB enum addr %u step %u result %u",
                     unsigned(r.a), unsigned(r.b), unsigned(r.c));
+                break;
+            case 6:
+                diag::event(r.ms, "PIO EP open addr %u ep %02x type %u",
+                    unsigned(r.a), unsigned(r.b), unsigned(r.c));
+                break;
+            case 7:
+                diag::event(r.ms, "PIO EP close addr %u ep %02x",
+                    unsigned(r.a), unsigned(r.b));
                 break;
             default: break;
         }
@@ -264,6 +285,7 @@ static bool start_recovery_host() {
 static void poll_pio_host_recovery(HostManager& manager) {
     drain_pio_trace();
     if (!s_recovery_host_alive || s_driver_reboot_pending.load()) return;
+    sample_pio_protocol();
     const uint32_t now = board_api::ms_since_boot();
     if (manager.any_mounted() || any_configured_host_device()) {
         if (s_recovery.waiting || s_recovery.retries)
@@ -296,6 +318,7 @@ static void poll_pio_host_recovery(HostManager& manager) {
     // Same owner core, outside TinyUSB callbacks. Only an enumeration
     // timeout or sustained failed configured GIP IN transactions can reach here.
     // A quietly idle controller never qualifies.
+    sample_pio_protocol(true);
     pio_usb_sof_timer_stop();
     if (!tuh_deinit(BOARD_TUH_RHPORT) || !ogxm_pio_release_host()) {
         diag::event(board_api::ms_since_boot(), "PIO recovery release failed");

@@ -844,11 +844,18 @@ void hybrid_frame(const hybrid_wire::Frame& frame, uint32_t now_ms)
     if (frame.kind == EVENT) {
         const auto e = get<hybrid_wire::Event>(frame);
         static const char* labels[] = {"unknown", "connected", "ready", "disconnected",
-            "security", "report map", "Xbox command", "early params", "PnP"};
+            "security", "report map", "Xbox command", "early params", "PnP", "LE lifecycle"};
         const char* label = e.code < sizeof(labels)/sizeof(labels[0]) ? labels[e.code] : labels[0];
         if (e.code == PNP || e.code == CONNECTED || e.code == READY_EVENT || e.code == DISCONNECTED)
             event(now_ms, "ESP32 %s h=%04x %04x:%04x seq=%lu", label, e.handle, e.vid, e.pid, (unsigned long)e.seq);
-        else
+        else if (e.code == LE_LIFECYCLE) {
+            static const char* stages[] = {"link", "DIS request", "DIS duplicate",
+                "DIS query result", "encryption guard", "DIS done",
+                "encryption DIS result", "teardown", "link closed"};
+            const char* stage = e.stage < sizeof(stages)/sizeof(stages[0]) ? stages[e.stage] : "unknown";
+            event(now_ms, "ESP32 LE %s h=%04x rc=%d pending=%04x seq=%lu",
+                stage, e.handle, int(e.status), e.detail, (unsigned long)e.seq);
+        } else
             event(now_ms, "ESP32 %s h=%04x st=%u rc=%d detail=%u seq=%lu",
                 label, e.handle, e.stage, int(e.status), e.detail, (unsigned long)e.seq);
         return;
@@ -931,6 +938,10 @@ size_t report_json(char* out, size_t out_len, uint32_t now_ms)
     if (s_hybrid.version.text[0]) {
         w.key_str("firmware", s_hybrid.version.text);
         w.raw(",\"reset_reason_code\":%u", s_hybrid.version.reset_reason);
+        if (fresh && s_hybrid.version.le_scan_state != 0) {
+            w.key_str("le_scan_last_command", s_hybrid.version.le_scan_state == 2 ? "start" : "stop");
+            w.raw(",\"le_scan_adv_reports_per_s\":%u", s_hybrid.version.le_adv_per_s);
+        }
     }
     if (fresh) {
         w.raw(",\"uptime_ms\":%lu", (unsigned long)hs.uptime_ms);

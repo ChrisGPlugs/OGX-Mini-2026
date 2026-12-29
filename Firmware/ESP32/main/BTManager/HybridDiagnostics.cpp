@@ -14,7 +14,11 @@ Status state{};
 Name name{};
 uint32_t last_report = 0, previous_reports = 0, previous_sample = 0;
 uint16_t current_handle = 0xffff;
-Event events[16]{};
+constexpr unsigned event_capacity = 64;
+Event events[event_capacity]{};
+uint8_t le_scan_state = 0;
+uint32_t le_adv_count = 0, previous_adv_count = 0, previous_adv_sample = 0;
+uint16_t le_adv_per_s = 0;
 uint32_t event_seq = 0, sent_seq = 0;
 bool send_commit = true;
 uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
@@ -22,7 +26,7 @@ uint32_t now_ms() { return static_cast<uint32_t>(esp_timer_get_time() / 1000); }
 void record(uint8_t code, uint16_t handle, uint8_t stage = 0, int status = 0,
             uint16_t detail = 0, uint16_t vid = 0, uint16_t pid = 0) {
     ++event_seq;
-    events[(event_seq - 1) % 16] = Event{event_seq, now_ms(), handle, code, stage,
+    events[(event_seq - 1) % event_capacity] = Event{event_seq, now_ms(), handle, code, stage,
         static_cast<int16_t>(status), detail, vid, pid};
 }
 bool slot0(uni_hid_device_t* d) { return d && uni_hid_device_get_idx_for_instance(d) == 0; }
@@ -70,7 +74,9 @@ void hybrid_diag::ready(uni_hid_device_t* d) {
 void hybrid_diag::disconnected(uni_hid_device_t* d) {
     if (!slot0(d)) return;
     record(DISCONNECTED, d->conn.handle, 0, 0, 0, d->vendor_id, d->product_id);
-    if (current_handle == d->conn.handle) {
+    // Classic teardown can invalidate the handle before this slot callback.
+    // Slot zero is the only reported slot; the invalid handle is not a new link.
+    if (current_handle == d->conn.handle || d->conn.handle == 0xffff) {
         state.state = NONE;
         state.battery = 0;
         current_handle = 0xffff;
@@ -84,7 +90,7 @@ void hybrid_diag::battery(uni_hid_device_t* d, uint8_t level) {
 // Raw reports, not just changes in processed gamepad state. Never copy raw
 // HID contents or Bluetooth keys; diagnostic counters only.
 extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8_t*, uint16_t len) {
-    if (!slot0(d) || !len) return;
+    if (!slot0(d) || !len || d->conn.handle == 0xffff) return;
     start(d);
     const auto now = now_ms();
     if (state.reports) state.max_gap_ms = std::max<uint16_t>(state.max_gap_ms,
@@ -94,6 +100,15 @@ extern "C" void uni_diag_on_input_report(struct uni_hid_device_s* d, const uint8
 }
 extern "C" void ogxm_trace_le_security(uint16_t h, uint8_t stage, uint8_t status, uint8_t detail) {
     record(SECURITY, h, stage, status, detail);
+}
+extern "C" void ogxm_trace_le_lifecycle(uint16_t h, uint8_t stage, int status, uint16_t detail) {
+    record(LE_LIFECYCLE, h, stage, status, detail);
+}
+extern "C" void ogxm_trace_le_scan(uint8_t requested) {
+    le_scan_state = requested ? 2 : 1;
+}
+extern "C" void ogxm_trace_le_advertisement(void) {
+    ++le_adv_count;
 }
 extern "C" void ogxm_hid_map_diag(uint16_t h, uint8_t stage, uint8_t status, uint16_t detail) {
     record(REPORT_MAP, h, stage, status, detail);
@@ -119,6 +134,11 @@ void hybrid_diag::publish(I2CDriver& driver) {
     const auto elapsed = now - previous_sample;
     if (elapsed) state.reports_per_s = state.state == NONE ? 0 :
         static_cast<uint16_t>(std::min<uint64_t>(65535, uint64_t(state.reports - previous_reports) * 1000 / elapsed));
+    const auto adv_elapsed = now - previous_adv_sample;
+    if (adv_elapsed) le_adv_per_s = static_cast<uint16_t>(std::min<uint64_t>(
+        65535, uint64_t(le_adv_count - previous_adv_count) * 1000 / adv_elapsed));
+    previous_adv_count = le_adv_count;
+    previous_adv_sample = now;
     previous_reports = state.reports;
     previous_sample = now;
     state.uptime_ms = now;
@@ -141,13 +161,15 @@ void hybrid_diag::publish(I2CDriver& driver) {
         Version ver{};
         std::snprintf(ver.text, sizeof(ver.text), "%s", FIRMWARE_VERSION);
         ver.reset_reason = static_cast<uint8_t>(esp_reset_reason());
+        ver.le_scan_state = le_scan_state;
+        ver.le_adv_per_s = le_adv_per_s;
         driver.write_diagnostic(make(VERSION, ver));
     }
     send_commit = !send_commit;
     // Best effort under congestion, no eviction of controller packets.
-    if (event_seq - sent_seq > 16) sent_seq = event_seq - 16;
+    if (event_seq - sent_seq > event_capacity) sent_seq = event_seq - event_capacity;
     for (unsigned i = 0; i < 2 && sent_seq != event_seq; ++i) {
-        if (!driver.write_diagnostic(make(EVENT, events[sent_seq % 16]))) break;
+        if (!driver.write_diagnostic(make(EVENT, events[sent_seq % event_capacity]))) break;
         ++sent_seq;
     }
 }

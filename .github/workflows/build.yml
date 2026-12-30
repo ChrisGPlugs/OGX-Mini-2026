@@ -3,10 +3,11 @@ name: Build and Release
 # Validate the NeoPixel development branch, build selected boards manually,
 # and publish complete prereleases only when explicitly requested (manual dispatch
 # or a main-branch commit ending with the opt-in marker [publish prerelease]).
+# A main-branch [release candidate] push builds ALL targets without publishing.
 
 on:
   push:
-    branches: [ChrisGPlugs-NeoPixel-PicoW, ChrisGPlugs-NeoPixel-HybridInstaller]
+    branches: [ChrisGPlugs-NeoPixel-PicoW, ChrisGPlugs-NeoPixel-HybridInstaller, ChrisGPlugs-NeoPixel-HybridReboot]
   pull_request:
     branches: [ChrisGPlugs-NeoPixel-PicoW]
   workflow_dispatch:
@@ -87,6 +88,11 @@ jobs:
             -DCONFIG_OGXM_DYNAMIGHT_DVD_DONGLE=1 Firmware/RP2040/tests/dynamight_pins_test.cpp -o /tmp/dynamight_pins
           /tmp/dynamight_pins
 
+      - name: Test hybrid telemetry wire compatibility
+        run: |
+          g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/hybrid_diag_wire_test.cpp -o /tmp/hybrid_diag_wire_test
+          /tmp/hybrid_diag_wire_test
+
       - name: Check out companion WebApp contract
         uses: actions/checkout@v4
         with:
@@ -111,7 +117,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        board: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && endsWith(github.event.head_commit.message, '[publish prerelease]'))) && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || (github.event_name == 'workflow_dispatch' && (inputs.board == 'ALL' && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board))) || (github.ref_name == 'ChrisGPlugs-NeoPixel-HybridInstaller' && '["RP2350_USB_A"]' || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]')) }}
+        board: ${{ fromJSON(((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && (endsWith(github.event.head_commit.message, '[publish prerelease]') || endsWith(github.event.head_commit.message, '[release candidate]')))) && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || (github.event_name == 'workflow_dispatch' && (inputs.board == 'ALL' && '["PI_PICO","PI_PICO2","PI_PICOW","PI_PICO2W","RP2040_ZERO","RP2350_ZERO","RP2350_USB_A","RP2040_XIAO","RP2354","OGX_LIVE","ADAFRUIT_FEATHER","EXTERNAL_4CH_I2C","ESP32_BLUEPAD32_I2C","DYNAMIGHT_DVD_DONGLE","ESP32_BLUERETRO_I2C"]' || format('["{0}"]', inputs.board))) || (github.ref_name == 'ChrisGPlugs-NeoPixel-HybridReboot' && (endsWith(github.event.head_commit.message, '[dynamight lifecycle]') && '["DYNAMIGHT_DVD_DONGLE"]' || '["DYNAMIGHT_DVD_DONGLE","ESP32_BLUEPAD32_I2C"]') || github.ref_name == 'ChrisGPlugs-NeoPixel-HybridInstaller' && '["RP2350_USB_A"]' || '["PI_PICOW","PI_PICO2W","RP2040_ZERO","DYNAMIGHT_DVD_DONGLE"]')) }}
 
     steps:
       - name: Checkout
@@ -237,7 +243,7 @@ jobs:
           test -s output/esp32.combined.bin
           mv output/esp32.combined.bin "output/OGX-Mini-$BOARD-ESP32-${GITHUB_SHA:0:7}.combined.bin"
 
-      - name: Build manual hybrid installer and package
+      - name: Build hybrid installers and matched package
         if: matrix.board == 'DYNAMIGHT_DVD_DONGLE' || matrix.board == 'ESP32_BLUEPAD32_I2C'
         env:
           BOARD: ${{ matrix.board }}
@@ -259,12 +265,28 @@ jobs:
           python3 Firmware/RP2040/cmake/check_hybrid_uf2.py "$UF2" "$ELF" "$IMAGE" --manual
           mkdir -p hybrid-package
           cp "$UF2" "hybrid-package/$(basename "$UF2" .uf2)-Manual-${GITHUB_SHA:0:7}.uf2"
+          # The DynaMight automatic UF2 is the recommended one-file install.
+          # Generic Bluepad32 remains manual until hardware qualified.
+          if [[ "$BOARD" == DYNAMIGHT_DVD_DONGLE ]]; then
+            cmake -S Firmware/RP2040 -B build-installer-auto -G Ninja \
+              -DPICO_SDK_PATH="$GITHUB_WORKSPACE/Firmware/external/pico-sdk" \
+              -DCMAKE_BUILD_TYPE=Release -DOGXM_BOARD="$BOARD" -DMAX_GAMEPADS=1 \
+              -DOGXM_HYBRID_ESP32_IMAGE="$IMAGE" -DOGXM_HYBRID_AUTOMATIC_UPDATE=ON \
+              -DOGXM_ESP_SERIAL_FLASHER_DIR="$RUNNER_TEMP/esp-serial-flasher"
+            cmake --build build-installer-auto
+            AUTO_UF2=$(find build-installer-auto -maxdepth 1 -name '*AutoHybridInstaller.uf2' -print -quit)
+            AUTO_ELF=$(find build-installer-auto -maxdepth 1 -name '*AutoHybridInstaller.elf' -print -quit)
+            test -s "$AUTO_UF2"
+            test -s "$AUTO_ELF"
+            python3 Firmware/RP2040/cmake/check_hybrid_uf2.py "$AUTO_UF2" "$AUTO_ELF" "$IMAGE"
+            cp "$AUTO_UF2" "hybrid-package/$(basename "$AUTO_UF2" .uf2)-${GITHUB_SHA:0:7}.uf2"
+          fi
           cp output/*.uf2 "$IMAGE" hybrid-package/
           cp "$RUNNER_TEMP/esp-serial-flasher/LICENSE" hybrid-package/ESP-Serial-Flasher-LICENSE.txt
           cp Firmware/RP2040/cmake/HYBRID_PACKAGES.md hybrid-package/INSTALLATION.md
           (cd hybrid-package && sha256sum *.uf2 *.bin > SHA256SUMS.txt)
           python3 -m zipfile -c "output/OGX-Mini-$BOARD-HybridPackage-${GITHUB_SHA:0:7}.zip" hybrid-package/*
-          cp hybrid-package/*HybridInstaller-Manual-*.uf2 output/
+          cp hybrid-package/*HybridInstaller-*.uf2 output/
 
       - name: Upload matching ESP32 and hybrid package artifacts
         if: matrix.board == 'DYNAMIGHT_DVD_DONGLE' || matrix.board == 'ESP32_BLUEPAD32_I2C'
@@ -309,8 +331,10 @@ jobs:
           mkdir -p release-files
           find artifacts -type f \( -name '*.uf2' -o -name '*.combined.bin' -o -name '*.zip' -o -name 'ESP-Serial-Flasher-LICENSE.txt' \) -exec cp -v {} release-files/ \;
           ls -lh release-files/
-          test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 17
+          test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 18
           SHORT_SHA="${GITHUB_SHA:0:7}"
+          test "$(find release-files -maxdepth 1 -name '*DYNAMIGHT_DVD_DONGLE*AutoHybridInstaller-*.uf2' | wc -l)" -eq 1
+          test "$(find release-files -maxdepth 1 -name '*AutoHybridInstaller-*.uf2' | wc -l)" -eq 1
           for BOARD in DYNAMIGHT_DVD_DONGLE ESP32_BLUEPAD32_I2C; do
             test -s "release-files/OGX-Mini-$BOARD-ESP32-${SHORT_SHA}.combined.bin"
             test -s "release-files/OGX-Mini-$BOARD-HybridPackage-${SHORT_SHA}.zip"

@@ -1,5 +1,14 @@
 # Changelog / Version history
 
+## v1.1.0-pre.2 — release candidate
+
+- Public manual hybrid updater negotiates 460800 baud, with pre-erase fallback to 115200; observed DynaMight development programming time fell from about 70 to 25 seconds.
+- Verified successful writes and matching-image skips reboot normally after MODESEL has been released for three seconds; failed updates remain in the recovery serial interface.
+- Expanded DynaMight BLE lifecycle and scan diagnostics, 64-entry ESP32 event buffer, and stale Classic disconnect telemetry correction; no speculative Bluetooth connection-policy changes.
+- Companion WebApp reorganised into four tabs, with positional controller testing, timed independent rumble, firmware identification and diagnostic reports; ten-item DynaMight WebApp acceptance passed.
+- DynaMight public candidate offers a single-UF2 automatic first-boot updater with a verified completion marker, plus the manual recovery variant. Generic Bluepad32 remains manual-only.
+- Known Bluetooth and wired USB limitations remain documented; full candidate regression pending.
+
 ## v1.1.0-pre.1 — ChrisGPlugs NeoPixel fork
 
 First independently versioned prerelease, based on MegaCadeDev v1.0.0.13a.

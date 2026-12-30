@@ -46,6 +46,11 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # executes its restricted component dependency discovery pass.
 include("${BTSTACK_ROOT}/port/esp32/components/btstack/cmake/BTstack_project.cmake")
 project("${FW_NAME}-${FW_VERSION}-ESP32")
+# Compile the extra LE tracing only for the DynaMight ESP32 image.
+if(OGXM_DYNAMIGHT_DVD_DONGLE)
+    idf_component_get_property(_ogxm_bp32_target bluepad32 COMPONENT_LIB)
+    target_compile_definitions(${_ogxm_bp32_target} PRIVATE OGXM_DYNAMIGHT_DVD_DONGLE=1)
+endif()
 
 idf_build_set_property(COMPILE_OPTIONS 
     "-w" 

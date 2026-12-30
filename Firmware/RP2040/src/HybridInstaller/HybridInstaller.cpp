@@ -5,10 +5,10 @@
 #include "pi_pico_port.h"
 #include "pico/stdlib.h"
 #include "hardware/uart.h"
+#include "hardware/watchdog.h"
 #if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
 #include "hardware/flash.h"
 #include "hardware/sync.h"
-#include "hardware/watchdog.h"
 #include "hardware/regs/addressmap.h"
 #endif
 #include "tusb.h"
@@ -30,6 +30,8 @@ uint32_t last_status = 0;
 size_t status_offset = 0;
 bool status_pending = true;
 constexpr uint32_t block_size = 1024;
+constexpr uint32_t boot_baud = 115200;
+constexpr uint32_t flash_baud = 460800;
 constexpr uint32_t expected_flash_size = 4u * 1024u * 1024u;
 static_assert(HYBRID_IMAGE_SIZE % 4 == 0);
 
@@ -65,7 +67,7 @@ void message(const char* text) {
 [[noreturn]] void finish(const char* text) {
     message(text);
     // No automatic retry, no normal boot after a failed or partial write.
-    // Power-cycle (released MODESEL) after success, or re-enter to recover.
+    // Power-cycle or re-enter the installer/bridge to recover from failure.
     while (true) {
         poll_usb();
         sleep_ms(10);
@@ -120,19 +122,25 @@ bool mark_done() {
 [[noreturn]] void success(const char* text) {
 #if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
     if (!mark_done()) finish("FAIL: ESP32 verified but RP2040 completion marker could not be saved.");
-    if (automatic) {
-        message(text);
-        const auto start = get_absolute_time();
-        while (absolute_time_diff_us(start, get_absolute_time()) < 3000000) {
-            poll_usb();
-            sleep_ms(10);
-        }
-        // Core1 has not started; reboot only after durable completion.
-        watchdog_reboot(0, 0, 0);
-        while (true) tight_loop_contents();
-    }
 #endif
-    finish(text);
+    message(text);
+    // Leave CDC status available for at least three seconds with MODESEL
+    // continuously released. A held confirmation button (or switch bounce)
+    // must not select the UART bridge/installer when the RP2040 restarts.
+    auto released_since = get_absolute_time();
+    for (;;) {
+        if (!gpio_get(MODE_SEL_PIN)) {
+            released_since = get_absolute_time();
+        } else if (absolute_time_diff_us(released_since, get_absolute_time()) >= 3000000) {
+            break;
+        }
+        poll_usb();
+        sleep_ms(10);
+    }
+    // Core1 has not started; normal board initialization on reboot selects
+    // the saved output mode and resets the ESP32 with its BOOT pin high.
+    watchdog_reboot(0, 0, 0);
+    while (true) tight_loop_contents();
 }
 
 [[noreturn]] void fail(const char* stage, esp_loader_error_t err) {
@@ -140,6 +148,66 @@ bool mark_done() {
     std::snprintf(line, sizeof(line), "FAIL: %s (ESP loader error %d). Power-cycle and retry or use manual bridge.",
                   stage, static_cast<int>(err));
     finish(line);
+}
+
+bool flash_capacity_valid(uint32_t capacity) {
+    return capacity == expected_flash_size && capacity > HYBRID_IMAGE_SIZE;
+}
+
+void connect_and_validate() {
+    esp_loader_connect_args_t args = ESP_LOADER_CONNECT_DEFAULT();
+    auto err = esp_loader_connect_with_stub(&args);
+    if (err != ESP_LOADER_SUCCESS) fail("bootloader connection", err);
+    if (esp_loader_get_target() != ESP32_CHIP)
+        finish("FAIL: unexpected ESP chip. No flash write.");
+    uint32_t capacity = 0;
+    err = esp_loader_flash_detect_size(&capacity);
+    if (err != ESP_LOADER_SUCCESS) fail("flash detection", err);
+    if (!flash_capacity_valid(capacity))
+        finish("FAIL: unsupported ESP32 flash capacity. No flash write.");
+}
+
+bool try_fast_link() {
+    // Change the target stub first, then the RP2040 UART. A read-only flash
+    // ID query demonstrates communication before any erase is allowed.
+    if (esp_loader_change_transmission_rate_stub(boot_baud, flash_baud) != ESP_LOADER_SUCCESS)
+        return false;
+    if (loader_port_change_transmission_rate(flash_baud) != ESP_LOADER_SUCCESS)
+        return false;
+    uint32_t capacity = 0;
+    return esp_loader_flash_detect_size(&capacity) == ESP_LOADER_SUCCESS &&
+           flash_capacity_valid(capacity);
+}
+
+bool md5_result_valid(esp_loader_error_t err) {
+    return err == ESP_LOADER_SUCCESS || err == ESP_LOADER_ERROR_INVALID_MD5;
+}
+
+esp_loader_error_t prepare_flash_link(const uint8_t* digest, uint32_t& active_baud) {
+    message("Negotiating 460800 baud...");
+    if (try_fast_link()) {
+        message("Connected at 460800 baud. Checking existing image...");
+        const auto err = esp_loader_flash_verify_known_md5(0, HYBRID_IMAGE_SIZE, digest);
+        if (md5_result_valid(err)) {
+            active_baud = flash_baud;
+            return err;
+        }
+    }
+
+    // A rejected/timed-out baud change may have succeeded on the target.
+    // Reset the target and the library's stub state, return the host UART
+    // to its original speed, then perform a completely fresh handshake.
+    // No flash erase/write has occurred; do not use this fallback after erase.
+    message("High-speed link failed. Reconnecting at 115200 baud...");
+    esp_loader_reset_target();
+    const auto err = loader_port_change_transmission_rate(boot_baud);
+    if (err != ESP_LOADER_SUCCESS) fail("UART fallback", err);
+    // Discard any boot messages left in the RX FIFO before ROM sync.
+    while (uart_is_readable(uart0)) (void)uart_getc(uart0);
+    connect_and_validate();
+    active_baud = boot_baud;
+    message("Connected at 115200 baud. Checking existing image...");
+    return esp_loader_flash_verify_known_md5(0, HYBRID_IMAGE_SIZE, digest);
 }
 
 uint32_t crc32(const uint8_t* data, size_t size) {
@@ -194,7 +262,8 @@ bool hybrid_installer::active() { return selected; }
 [[noreturn]] void hybrid_installer::run() {
     tud_init(BOARD_TUD_RHPORT);
     if (!automatic) confirm();
-    else message("Automatic development installer: checking ESP32 image.");
+    else message("Automatic DynaMight installer: checking ESP32 image.");
+    const auto install_started = get_absolute_time();
 #if defined(CONFIG_OGXM_HYBRID_AUTO_UPDATE)
     if (!marker_valid()) finish("FAIL: invalid UF2 completion marker. No ESP32 flash write.");
 #endif
@@ -207,7 +276,7 @@ bool hybrid_installer::active() { return selected; }
     gpio_set_function(1, GPIO_FUNC_NULL);
     const loader_pi_pico_config_t cfg = {
         .uart_inst = uart0,
-        .baudrate = 115200,
+        .baudrate = boot_baud,
         .uart_rx_pin_num = UART0_RX_PIN,
         .uart_tx_pin_num = UART0_TX_PIN,
         .reset_trigger_pin_num = ESP_RST_PIN,
@@ -217,24 +286,15 @@ bool hybrid_installer::active() { return selected; }
     auto err = loader_port_pi_pico_init(&cfg);
     if (err != ESP_LOADER_SUCCESS) fail("UART init", err);
     message("Connecting to ESP32 bootloader...");
-    esp_loader_connect_args_t args = ESP_LOADER_CONNECT_DEFAULT();
-    err = esp_loader_connect_with_stub(&args);
-    if (err != ESP_LOADER_SUCCESS) fail("bootloader connection", err);
-    if (esp_loader_get_target() != ESP32_CHIP)
-        finish("FAIL: unexpected ESP chip. No flash write.");
-    uint32_t capacity = 0;
-    err = esp_loader_flash_detect_size(&capacity);
-    if (err != ESP_LOADER_SUCCESS) fail("flash detection", err);
-    if (capacity != expected_flash_size || capacity <= HYBRID_IMAGE_SIZE)
-        finish("FAIL: unsupported ESP32 flash capacity. No flash write.");
+    connect_and_validate();
 
-    // Idempotent: verify the exact target region first. If already matching,
-    // avoid another erase/write cycle.
-    message("Checking whether the matched image is already installed...");
+    // Idempotent: negotiate and validate communication, then verify the
+    // exact target region before allowing any erase/write.
+    uint32_t active_baud = boot_baud;
     const auto* digest = reinterpret_cast<const uint8_t*>(HYBRID_IMAGE_MD5);
-    err = esp_loader_flash_verify_known_md5(0, HYBRID_IMAGE_SIZE, digest);
+    err = prepare_flash_link(digest, active_baud);
     if (err == ESP_LOADER_SUCCESS)
-        success(automatic ? "PASS: ESP32 image already matches. Rebooting normally." : "PASS: ESP32 image already matches. Power-cycle normally.");
+        success("PASS: ESP32 image already matches. Release MODESEL; automatic reboot in 3 seconds.");
     if (err != ESP_LOADER_ERROR_INVALID_MD5) fail("pre-write verification", err);
 
     message("Erasing image sectors. Do not unplug.");
@@ -252,7 +312,8 @@ bool hybrid_installer::active() { return selected; }
         offset += count;
         const unsigned progress = offset * 100u / HYBRID_IMAGE_SIZE;
         if (progress != previous && (progress % 5 == 0 || progress == 100)) {
-            std::snprintf(status, sizeof(status), "Programming ESP32: %u%%. Do not unplug.\r\n", progress);
+            std::snprintf(status, sizeof(status), "Programming ESP32: %u%% at %lu baud. Do not unplug.\r\n",
+                          progress, static_cast<unsigned long>(active_baud));
             previous = progress;
             poll_usb(true);
         } else poll_usb();
@@ -263,5 +324,12 @@ bool hybrid_installer::active() { return selected; }
     if (err != ESP_LOADER_SUCCESS) fail("post-write verification", err);
     err = esp_loader_flash_finish(false);
     if (err != ESP_LOADER_SUCCESS) fail("flash finish", err);
-    success("PASS: ESP32 programmed and verified. Boot normally with MODESEL released.");
+    const auto elapsed_ms = absolute_time_diff_us(install_started, get_absolute_time()) / 1000;
+    char done[160];
+    std::snprintf(done, sizeof(done),
+                  "PASS: ESP32 verified at %lu baud in %lu.%lus. Release MODESEL; automatic reboot in 3 seconds.",
+                  static_cast<unsigned long>(active_baud),
+                  static_cast<unsigned long>(elapsed_ms / 1000),
+                  static_cast<unsigned long>((elapsed_ms % 1000) / 100));
+    success(done);
 }

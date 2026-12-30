@@ -610,7 +610,7 @@ endif()
 # Opt-in, DynaMight-only embedded ESP32 installer. Normal images have no
 # payload, no flasher dependency and retain their original boot behaviour.
 set(OGXM_HYBRID_ESP32_IMAGE "" CACHE FILEPATH "Matched merged ESP32 BIN at flash offset zero")
-option(OGXM_HYBRID_AUTOMATIC_UPDATE "Dev only: update ESP32 once on first boot of a new installer UF2" OFF)
+option(OGXM_HYBRID_AUTOMATIC_UPDATE "DynaMight: update ESP32 once on first boot of a new installer UF2" OFF)
 if(OGXM_HYBRID_AUTOMATIC_UPDATE AND NOT OGXM_HYBRID_ESP32_IMAGE)
     message(FATAL_ERROR "Automatic update requires an embedded ESP32 image")
 endif()

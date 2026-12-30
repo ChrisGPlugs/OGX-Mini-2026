@@ -1,0 +1,139 @@
+diff --git a/src/components/bluepad32/bt/uni_bt_le.c b/src/components/bluepad32/bt/uni_bt_le.c
+index e42915e..3fcfec0 100644
+--- a/src/components/bluepad32/bt/uni_bt_le.c
++++ b/src/components/bluepad32/bt/uni_bt_le.c
+@@ -81,6 +81,19 @@
+ #include "uni_log.h"
+ #include "uni_property.h"
+ 
++#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
++extern void ogxm_trace_le_lifecycle(uint16_t handle, uint8_t stage, int status, uint16_t detail);
++extern void ogxm_trace_le_scan(uint8_t requested);
++extern void ogxm_trace_le_advertisement(void);
++#define OGXM_LIFE(h, st, rc, d) ogxm_trace_le_lifecycle(h, st, rc, d)
++#define OGXM_SCAN(v) ogxm_trace_le_scan(v)
++#define OGXM_ADV() ogxm_trace_le_advertisement()
++#else
++#define OGXM_LIFE(h, st, rc, d) ((void)0)
++#define OGXM_SCAN(v) ((void)0)
++#define OGXM_ADV() ((void)0)
++#endif
++
+ static bool is_scanning;
+ static bool ble_enabled;
+ /** One-shot retry when SC+Bonding gets AUTH_REQUIREMENTS_MISMATCH. */
+@@ -96,6 +109,7 @@ static btstack_packet_callback_registration_t sm_event_callback_registration;
+  */
+ static void hog_stop_radio_contention(void) {
+     gap_stop_scan();
++    OGXM_SCAN(0);
+     logi("BLE scan -> 0\n");
+     if (IS_ENABLED(UNI_ENABLE_BREDR))
+         uni_bt_bredr_scan_stop();
+@@ -178,6 +192,7 @@ static void resume_scanning_hint(void) {
+     // Resume scanning, only if it was scanning before connecting
+     if (is_scanning) {
+         gap_start_scan();
++        OGXM_SCAN(1);
+         logi("BLE scan -> 1\n");
+     }
+ }
+@@ -258,6 +273,7 @@ static void hog_disconnect(hci_con_handle_t con_handle) {
+ #if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W) || defined(ESP_PLATFORM)
+     early_le_cancel(con_handle);
+ #endif
++    OGXM_LIFE(con_handle, 7, 0, s_dis_query_handle);
+     if (s_dis_query_handle == con_handle)
+         s_dis_query_handle = UNI_BT_CONN_HANDLE_INVALID;
+     if (s_hogp_pending_device && s_hogp_pending_device->conn.handle == con_handle) {
+@@ -714,6 +730,7 @@ static void uni_device_information_packet_handler(uint8_t packet_type,
+         case GATTSERVICE_SUBEVENT_DEVICE_INFORMATION_DONE:
+             status = gattservice_subevent_device_information_done_get_att_status(packet);
+             con_handle = gattservice_subevent_device_information_done_get_con_handle(packet);
++            OGXM_LIFE(con_handle, 5, status, s_dis_query_handle);
+             switch (status) {
+                 case ERROR_CODE_SUCCESS:
+                     logi("Device Information service found\n");
+@@ -1148,12 +1165,14 @@ static void uni_sm_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t
+     }
+ 
+     if (request_device_information_query) {
++        OGXM_LIFE(con_handle, 1, 0, s_dis_query_handle);
+         if (con_handle == UNI_BT_CONN_HANDLE_INVALID) {
+             // Should not happen.
+             loge("Error: Invalid conn_handle: %d\n", con_handle);
+             return;
+         }
+         if (s_dis_query_handle == con_handle) {
++            OGXM_LIFE(con_handle, 2, 0, s_dis_query_handle);
+             logi("DIS already requested for handle %#x — skip duplicate\n", con_handle);
+             return;
+         }
+@@ -1165,6 +1184,7 @@ static void uni_sm_packet_handler(uint8_t packet_type, uint16_t channel, uint8_t
+         }
+         hog_stop_radio_contention();
+         status = device_information_service_client_query(con_handle, uni_device_information_packet_handler);
++        OGXM_LIFE(con_handle, 3, status, s_dis_query_handle);
+         if (status != ERROR_CODE_SUCCESS) {
+             loge("Failed to set device information client: %#x\n", status);
+         } else {
+@@ -1192,6 +1212,7 @@ void uni_bt_le_on_hci_event_le_meta(const uint8_t* packet, uint16_t size) {
+                 break;
+             }
+             con_handle = hci_subevent_le_connection_complete_get_connection_handle(packet);
++            OGXM_LIFE(con_handle, 0, 0, s_dis_query_handle);
+             uni_hid_device_set_connection_handle(device, con_handle);
+             if (device->product_id == UNI_SW2_PRO_PID || device->product_id == UNI_SW2_JOYCON_L_PID ||
+                 device->product_id == UNI_SW2_JOYCON_R_PID) {
+@@ -1297,6 +1318,10 @@ void uni_bt_le_on_hci_event_encryption_change(const uint8_t* packet, uint16_t si
+      * DIS/HOGP never start and the pad sits encrypted with no input.
+      * Start DIS here when pairing-complete did not already kick it.
+      */
++    OGXM_LIFE(con_handle, 4,
++              (uni_bt_conn_get_state(&device->conn) == UNI_BT_CONN_STATE_DEVICE_READY ? 1 : 0) |
++              ((device->hids_cid != 0 && device->hids_cid != 0xffff) ? 2 : 0) |
++              (s_dis_query_handle == con_handle ? 4 : 0), s_dis_query_handle);
+     if (uni_bt_conn_get_state(&device->conn) != UNI_BT_CONN_STATE_DEVICE_READY &&
+         (device->hids_cid == 0 || device->hids_cid == 0xffff) &&
+         s_dis_query_handle != con_handle) {
+@@ -1305,6 +1330,7 @@ void uni_bt_le_on_hci_event_encryption_change(const uint8_t* packet, uint16_t si
+         hog_stop_radio_contention();
+         uni_hid_device_kick_connection_timeout(device);
+         status = device_information_service_client_query(con_handle, uni_device_information_packet_handler);
++        OGXM_LIFE(con_handle, 6, status, s_dis_query_handle);
+         if (status != ERROR_CODE_SUCCESS) {
+             loge("Failed to start DIS after encryption: %#x\n", status);
+         } else {
+@@ -1314,6 +1340,7 @@ void uni_bt_le_on_hci_event_encryption_change(const uint8_t* packet, uint16_t si
+ }
+ 
+ void uni_bt_le_on_gap_event_advertising_report(const uint8_t* packet, uint16_t size) {
++    OGXM_ADV();
+     bd_addr_t addr;
+     bd_addr_type_t addr_type;
+     uint16_t appearance;
+@@ -1406,6 +1433,8 @@ void uni_bt_le_on_gap_event_advertising_report(const uint8_t* packet, uint16_t s
+ }
+ 
+ void uni_bt_le_on_hci_disconnection_complete(uint16_t channel, const uint8_t* packet, uint16_t size) {
++    OGXM_LIFE(hci_event_disconnection_complete_get_connection_handle(packet), 8,
++              hci_event_disconnection_complete_get_reason(packet), s_dis_query_handle);
+ #if defined(CONFIG_OGXM_BOARD_PI_PICOW) || defined(CONFIG_OGXM_BOARD_PI_PICO2W) || defined(ESP_PLATFORM)
+     early_le_cancel(hci_event_disconnection_complete_get_connection_handle(packet));
+ #endif
+@@ -1522,6 +1551,7 @@ void uni_bt_le_scan_start(void) {
+         return;
+ 
+     gap_start_scan();
++    OGXM_SCAN(1);
+     logi("BLE scan -> 1\n");
+     is_scanning = true;
+ }
+@@ -1531,6 +1561,7 @@ void uni_bt_le_scan_stop(void) {
+         return;
+ 
+     gap_stop_scan();
++    OGXM_SCAN(0);
+     logi("BLE scan -> 0\n");
+     is_scanning = false;
+ }

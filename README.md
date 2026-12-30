@@ -3,7 +3,7 @@
 An independent open-source firmware fork for RP2040/RP2350 gamepad adapters,
 based on [MegaCadeDev's OGX-Mini 2026](https://github.com/MegaCadeDev/OGX-Mini-2026),
 itself based on [wiredopposite's original OGX-Mini](https://github.com/wiredopposite/OGX-Mini).
-The fork uses its own version series, starting with **v1.1.0-pre.1**.
+The fork uses its own version series, starting with **v1.1.0-pre.1**. The next candidate is **v1.1.0-pre.2**; check the Releases page for published binaries.
 
 - [Firmware prereleases](https://github.com/ChrisGPlugs/OGX-Mini-2026/releases)
 - [NeoPixel settings WebApp](https://chrisgplugs.github.io/OGX-Mini-2026-WebApp/) ([source](https://github.com/ChrisGPlugs/OGX-Mini-2026-WebApp))
@@ -19,6 +19,8 @@ The fork uses its own version series, starting with **v1.1.0-pre.1**.
 - Targeted Xbox 1708/1914 Bluetooth compatibility fixes and safe PIO/DMA release.
 - DynaMight DVD dongle support, matched firmware packages and ESP32 diagnostics.
   See [DynaMight guide](Firmware/RP2040/docs/DynaMight_DVD_Dongle.md).
+- Faster verified hybrid update (460800 baud with pre-erase 115200 fallback), automatic reboot after successful programming, and expanded DynaMight BLE lifecycle diagnostics.
+- Companion WebApp with Adapter, Profile, Testing and Diagnostics tabs, live input display, battery telemetry where reported, and timed two-motor rumble tests.
 - Generic Bluepad32 RP2040/ESP32 manual installer (compiled; hardware validation pending).
   See [Hybrid packages](Firmware/RP2040/cmake/HYBRID_PACKAGES.md).
 
@@ -27,21 +29,24 @@ The fork uses its own version series, starting with **v1.1.0-pre.1**.
 Choose the exact board target from the [prereleases](https://github.com/ChrisGPlugs/OGX-Mini-2026/releases).
 Each UF2 and hybrid ZIP carries the commit ID; verify against SHA256SUMS.txt if needed.
 For DynaMight or generic Bluepad32 hybrid boards, use the board-specific ZIP,
-which contains the standalone RP2040 UF2, matched ESP32 BIN and a manual installer
-UF2. The installer never writes the ESP32 on normal boot; hold MODESEL at startup
-for at least 3 seconds, release, then hold again for 1 second to confirm. Back up
-the ESP32 first. See the included installation guide. BlueRetro has a different
+which contains the standalone RP2040 UF2, matched ESP32 BIN and installer UF2(s).
+For DynaMight use the `AutoHybridInstaller` UF2: flash it into BOOTSEL, leave MODESEL
+released and allow it to program, verify and reboot. Normal subsequent boots do not
+rewrite the ESP32. A manual installer is included for recovery. Generic Bluepad32
+remains manual-only: hold MODESEL for 3 seconds at power-up, release, then hold for
+1 second to confirm. Back up the ESP32 first. After verified PASS the installer
+reboots after three seconds of continuous MODESEL release. Never interrupt programming.
+See the included installation guide. BlueRetro has a different
 firmware and is not supported by this updater.
 
 ### Builds and releases
 
 Pushes and pull requests targeting `ChrisGPlugs-NeoPixel-PicoW` run firmware rules,
 settings/timing/RGB tests, the companion protocol contract comparison and selected
-board builds. In **Actions → Build and Release → Run workflow**, select one board
+board builds. A main-branch commit ending in `[release candidate]` builds all 15 boards without publishing. In **Actions → Build and Release → Run workflow**, select one board
 or `ALL` for artifacts, or explicitly select `publish_release` on the main
 NeoPixel branch to build every target and publish a prerelease only after all
-checks pass. Public packages use manual-confirmation installers; the DynaMight
-automatic updater remains development-only.
+checks pass. DynaMight packages contain automatic and manual-recovery installers; generic Bluepad32 remains manual-only.
 
 ---
 
@@ -57,7 +62,7 @@ and DynaMight DVD Dongle**, using Xbox 1708 and 1914 and selected PlayStation
 controllers. The **Waveshare RP2350-USB-A** was also tested with wired controllers,
 but repeated disconnect/reconnect and Xbox mode switching remain intermittent;
 press reset after reconnecting if necessary. Other builds retain inherited
-support but are not all independently hardware tested.
+support but are not all independently hardware tested. DynaMight idle reconnect and NVIDIA Shield pairing can be intermittent; see [project status](docs/PROJECT_STATUS.md). Battery telemetry is not available on every controller.
 
 Please report reproducible issues on this fork, including the exact board,
 controller model, firmware version/commit, output mode, expected and actual

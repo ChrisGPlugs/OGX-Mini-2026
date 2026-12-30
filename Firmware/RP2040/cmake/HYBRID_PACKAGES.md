@@ -6,7 +6,7 @@ UF2 without the embedded ESP32 payload, a flasher licence and SHA-256 checksums.
 
 | Target | ESP32 image | Installer policy |
 | --- | --- | --- |
-| DYNAMIGHT_DVD_DONGLE | DynaMight-specific Bluepad32 build | Manual confirmation in public releases; automatic installer in development CI only |
+| DYNAMIGHT_DVD_DONGLE | DynaMight-specific Bluepad32 build | Automatic UF2 recommended; manual recovery UF2 also included |
 | ESP32_BLUEPAD32_I2C | Generic Bluepad32 build (DynaMight flag OFF) | Manual confirmation only, pending hardware validation |
 | ESP32_BLUERETRO_I2C | Separate BlueRetro project | Not supported by the embedded installer |
 
@@ -15,7 +15,25 @@ DynaMight targets use different UART and I2C pin assignments. The installer chec
 the classic ESP32 chip type, 4 MiB flash capacity, embedded CRC and target MD5, but
 cannot identify the physical PCB. Do not use the Bluepad32 image on BlueRetro.
 
-## Manual installation (public packages)
+## DynaMight automatic installation (recommended)
+
+1. Verify the board and package match. Back up the original ESP32 flash if
+   migrating from another firmware; a combined image can replace ESP32
+   pairing/settings data.
+2. Flash the `AutoHybridInstaller-<commit>.uf2` from the DynaMight package onto
+   the RP2040 in BOOTSEL. Leave MODESEL released.
+3. Leave power connected while the installer checks, programs and verifies
+   the ESP32. No second file or button confirmation is required. USB CDC
+   status is authoritative; a retained NeoPixel colour is not progress.
+4. After verified PASS and three seconds of MODESEL release, the adapter
+   reboots into its saved output mode. Subsequent normal boots do not update
+   the ESP32 again. Reinstalling the same UF2 checks the image and skips
+   writing if it already matches.
+5. If it reports FAIL, leave it powered while reading the CDC status.
+   The manual installer, standalone UF2/BIN and short MODESEL UART bridge
+   remain available for recovery.
+
+## Manual installation (generic Bluepad32 or DynaMight recovery)
 
 1. Back up the ESP32 flash using the existing UART bridge and FirmwareManager
    before using an installer. A combined image can overwrite ESP32 settings
@@ -25,8 +43,11 @@ cannot identify the physical PCB. Do not use the Bluepad32 image on BlueRetro.
 3. Power off. Hold MODESEL while connecting power and keep it held for at least
    three seconds; release when the installer is armed.
 4. Hold MODESEL again for at least one second to confirm programming. Monitor
-   the USB CDC status, and do not interrupt power during erase, write or verification.
-5. Once PASS is reported, power-cycle with MODESEL released.
+   the USB CDC status, release MODESEL after confirmation, and do not interrupt power during erase, write or verification.
+   The installer negotiates 460800 baud; if the pre-erase link checks fail,
+   it reconnects at 115200. The final PASS reports the speed and elapsed time
+   for a programmed image.
+5. Once PASS is reported, keep MODESEL released. After three seconds of continuous release, the RP2040 automatically reboots into the saved output mode and resets the ESP32. A failed update remains in CDC status for recovery.
 6. A subsequent manual invocation should detect a matching ESP32 payload and skip
    rewriting it. The standalone RP2040 UF2 and standalone ESP32 BIN are available
    for independent recovery using the UART bridge.

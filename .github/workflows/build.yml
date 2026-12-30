@@ -95,6 +95,9 @@ jobs:
           g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/hybrid_mode_test.cpp -o /tmp/hybrid_mode_test
           /tmp/hybrid_mode_test
 
+      - name: Test simplified release packaging
+        run: python3 .github/scripts/test_package_release.py
+
       - name: Check out companion WebApp contract
         uses: actions/checkout@v4
         with:
@@ -308,9 +311,41 @@ jobs:
           path: output/*-${{ steps.revision.outputs.short_sha }}.uf2
           if-no-files-found: error
 
+  package:
+    name: Assemble simplified release package
+    needs: [rules, build]
+    if: (github.event_name == 'workflow_dispatch' && (inputs.publish_release || inputs.board == 'ALL')) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && (endsWith(github.event.head_commit.message, '[publish prerelease]') || endsWith(github.event.head_commit.message, '[release candidate]')))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download complete board artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: false
+
+      - name: Select one UF2 per board and assemble optional recovery ZIP
+        run: |
+          set -euo pipefail
+          FW_VERSION=$(sed -n 's/^set(FW_VERSION "\(.*\)")/\1/p' Firmware/FWDefines.cmake | head -1)
+          test -n "$FW_VERSION"
+          python3 .github/scripts/package_release.py --artifacts artifacts --output release-files \
+            --version "$FW_VERSION" --revision "${GITHUB_SHA:0:7}" \
+            --guide Firmware/RP2040/cmake/HYBRID_PACKAGES.md
+          (cd release-files && sha256sum --check SHA256SUMS.txt)
+
+      - name: Upload verified public-release assets
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-package-${{ github.sha }}
+          path: release-files/
+          if-no-files-found: error
+
   release:
     name: Publish GitHub Release
-    needs: [rules, build]
+    needs: [rules, build, package]
     if: ((github.event_name == 'workflow_dispatch' && inputs.publish_release) || (github.event_name == 'push' && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW' && endsWith(github.event.head_commit.message, '[publish prerelease]'))) && github.ref == 'refs/heads/ChrisGPlugs-NeoPixel-PicoW'
     permissions:
       contents: write
@@ -320,28 +355,21 @@ jobs:
       - name: Checkout (for version file)
         uses: actions/checkout@v4
 
-      - name: Download UF2 artifacts
+      - name: Download verified public-release assets
         uses: actions/download-artifact@v4
         with:
-          path: artifacts
-          merge-multiple: false
+          name: release-package-${{ github.sha }}
+          path: release-files
 
-      - name: Collect UF2s and version metadata
+      - name: Verify release assets and version metadata
         id: meta
         run: |
           set -euo pipefail
-          mkdir -p release-files
-          find artifacts -type f \( -name '*.uf2' -o -name '*.combined.bin' -o -name '*.zip' -o -name 'ESP-Serial-Flasher-LICENSE.txt' \) -exec cp -v {} release-files/ \;
-          ls -lh release-files/
-          test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 18
+          test "$(find release-files -maxdepth 1 -name '*.uf2' | wc -l)" -eq 15
+          test "$(find release-files -maxdepth 1 -name '*.zip' | wc -l)" -eq 1
+          test "$(find release-files -maxdepth 1 -type f | wc -l)" -eq 17
+          (cd release-files && sha256sum --check SHA256SUMS.txt)
           SHORT_SHA="${GITHUB_SHA:0:7}"
-          test "$(find release-files -maxdepth 1 -name '*DYNAMIGHT_DVD_DONGLE*AutoHybridInstaller-*.uf2' | wc -l)" -eq 1
-          test "$(find release-files -maxdepth 1 -name '*AutoHybridInstaller-*.uf2' | wc -l)" -eq 1
-          for BOARD in DYNAMIGHT_DVD_DONGLE ESP32_BLUEPAD32_I2C; do
-            test -s "release-files/OGX-Mini-$BOARD-ESP32-${SHORT_SHA}.combined.bin"
-            test -s "release-files/OGX-Mini-$BOARD-HybridPackage-${SHORT_SHA}.zip"
-          done
-          (cd release-files && sha256sum *.uf2 *.bin *.zip > SHA256SUMS.txt)
 
           FW_VERSION=$(sed -n 's/^set(FW_VERSION "\(.*\)")/\1/p' Firmware/FWDefines.cmake | head -1)
           test -n "$FW_VERSION"
@@ -364,9 +392,15 @@ jobs:
             echo "- Commit: [\`${SHORT_SHA}\`](${{ github.server_url }}/${{ github.repository }}/commit/${{ github.sha }})"
             cat docs/NEOPIXEL_PRERELEASE.md
             echo
-            echo "### Firmware files"
+            echo "### Firmware files — select one UF2 for your board"
             echo
-            for f in release-files/*.uf2 release-files/*.combined.bin release-files/*.zip; do
+            for f in release-files/*.uf2; do
+              echo "- \`$(basename "$f")\`"
+            done
+            echo
+            echo "### Optional recovery and verification"
+            echo
+            for f in release-files/*.zip release-files/SHA256SUMS.txt; do
               echo "- \`$(basename "$f")\`"
             done
           } > release-notes.md
@@ -383,10 +417,8 @@ jobs:
           make_latest: ${{ steps.meta.outputs.make_latest }}
           files: |
             release-files/*.uf2
-            release-files/*.combined.bin
             release-files/*.zip
             release-files/SHA256SUMS.txt
-            release-files/ESP-Serial-Flasher-LICENSE.txt
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

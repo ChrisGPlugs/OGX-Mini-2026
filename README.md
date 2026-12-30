@@ -27,16 +27,15 @@ The fork uses its own version series, starting with **v1.1.0-pre.1**. The next c
 ### Installing firmware
 
 Choose the exact board target from the [prereleases](https://github.com/ChrisGPlugs/OGX-Mini-2026/releases).
-Each UF2 and hybrid ZIP carries the commit ID; verify against SHA256SUMS.txt if needed.
-For DynaMight or generic Bluepad32 hybrid boards, use the board-specific ZIP,
-which contains the standalone RP2040 UF2, matched ESP32 BIN and installer UF2(s).
+Download just the single recommended UF2 for your board. Each UF2 carries the commit ID; verify it against SHA256SUMS.txt if needed.
+The optional Hybrid-Recovery ZIP contains the extra standalone RP2040/ESP32 files and DynaMight manual installer in board-specific folders. It is not needed for routine installation.
 For DynaMight use the `AutoHybridInstaller` UF2: flash it into BOOTSEL, leave MODESEL
 released and allow it to program, verify and reboot. Normal subsequent boots do not
-rewrite the ESP32. A manual installer is included for recovery. Generic Bluepad32
+rewrite the ESP32. A manual installer is in the optional recovery ZIP. Generic Bluepad32
 remains manual-only: hold MODESEL for 3 seconds at power-up, release, then hold for
 1 second to confirm. Back up the ESP32 first. After verified PASS the installer
 reboots after three seconds of continuous MODESEL release. Never interrupt programming.
-See the included installation guide. BlueRetro has a different
+See the [hybrid installation guide](Firmware/RP2040/cmake/HYBRID_PACKAGES.md). BlueRetro has a different
 firmware and is not supported by this updater.
 
 ### Builds and releases
@@ -46,7 +45,7 @@ settings/timing/RGB tests, the companion protocol contract comparison and select
 board builds. A main-branch commit ending in `[release candidate]` builds all 15 boards without publishing. In **Actions → Build and Release → Run workflow**, select one board
 or `ALL` for artifacts, or explicitly select `publish_release` on the main
 NeoPixel branch to build every target and publish a prerelease only after all
-checks pass. DynaMight packages contain automatic and manual-recovery installers; generic Bluepad32 remains manual-only.
+checks pass. All-board candidate runs also assemble and validate the exact public asset set without publishing: one recommended UF2 per board, a single optional Hybrid-Recovery ZIP and SHA-256 manifest. DynaMight uses the automatic installer; generic Bluepad32 remains manual-only. Individual development artifacts remain available in Actions.
 
 ---
 

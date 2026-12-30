@@ -1,7 +1,7 @@
 # DynaMight embedded installer
 
 The same UF2 contains normal OGX-Mini RP2040 firmware and the matching
-ESP32 combined binary. DynaMight packages include the recommended automatic installer, a manual recovery installer, standalone UF2 and ESP32 BIN. See [Hybrid packages](../cmake/HYBRID_PACKAGES.md). The workflow explicitly enables `OGXM_HYBRID_AUTOMATIC_UPDATE` only for the DynaMight automatic variant (OFF by default for normal builds).
+ESP32 combined binary. DynaMight's public download is one automatic installer UF2. The optional Hybrid-Recovery ZIP contains a manual recovery installer, standalone UF2 and ESP32 BIN. See [Hybrid packages](../cmake/HYBRID_PACKAGES.md). The workflow explicitly enables `OGXM_HYBRID_AUTOMATIC_UPDATE` only for the DynaMight automatic variant (OFF by default for normal builds).
 On first boot after loading the UF2, if MODESEL is released, it enters
 installer mode automatically, verifies the ESP32 image and writes only if
 different. On verified success it records completion in an isolated
@@ -70,8 +70,7 @@ Its license is included with the build artifact.
 3. Connect PS5 controller; test normal input and Options + L1 + R1 for
    three seconds to enter WebApp, then switch back to a controller mode.
 4. Cold boot three times; verify the updater does not run again.
-5. Reinstall the same UF2; ESP32 MD5 should match and writes should be skipped,
-   then normal boot resumes.
+5. Reinstall the same UF2; verify successful reboot and saved controller mode. If the ESP32 region still matches, writes are skipped; runtime settings may change the checksum, so a deliberate reinstall may program again.
 6. Short MODESEL entry: manual esptool flash-id succeeds (no write).
 7. Long MODESEL entry: CDC requests the second confirmation.
 8. Check WebApp build variant reports HybridInstaller-Auto.

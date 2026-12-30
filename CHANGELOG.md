@@ -7,7 +7,9 @@
 - Expanded DynaMight BLE lifecycle and scan diagnostics, 64-entry ESP32 event buffer, and stale Classic disconnect telemetry correction; no speculative Bluetooth connection-policy changes.
 - Companion WebApp reorganised into four tabs, with positional controller testing, timed independent rumble, firmware identification and diagnostic reports; ten-item DynaMight WebApp acceptance passed.
 - DynaMight public candidate offers a single-UF2 automatic first-boot updater with a verified completion marker, plus the manual recovery variant. Generic Bluepad32 remains manual-only.
-- Known Bluetooth and wired USB limitations remain documented; full candidate regression pending.
+- DynaMight output mode is owned exclusively by the RP2040; the ESP32 sends only explicit requests and reads the current mode for Bluetooth settings. All eight targeted hardware checks passed at `a42e10d`.
+- Public releases contain one recommended UF2 per board and a single optional Hybrid-Recovery ZIP; extra individual files remain available in Actions.
+- Known Bluetooth and wired USB limitations remain documented; final Pico W / Pico 2 W regression pending.
 
 ## v1.1.0-pre.1 — ChrisGPlugs NeoPixel fork
 

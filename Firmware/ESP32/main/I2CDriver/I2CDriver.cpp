@@ -72,6 +72,34 @@ void I2CDriver::read_packet(uint8_t address, std::function<void(const PacketOut&
 }
 #if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
 #include "Board/ExtRgb.h"
+void I2CDriver::request_mode(DeviceDriverType mode) {
+    PacketIn request;
+    request.packet_id = PacketID::REQUEST_DRIVER;
+    request.device_driver = mode;
+    task_queue_.push([request]() {
+        // Retry transient bus failures only for this explicit request. Never
+        // replay a saved ESP32 mode periodically or after reboot.
+        for (unsigned attempt = 0; attempt < 3; ++attempt) {
+            if (i2c_write_blocking(0x01, reinterpret_cast<const uint8_t*>(&request), sizeof(request)) == ESP_OK) return;
+        }
+        ESP_LOGW("I2CDriver", "Mode request write failed; repeat the selection");
+    });
+}
+
+void I2CDriver::query_mode(std::function<void(DeviceDriverType)> callback) {
+    // A single queue entry prevents a pad/LED packet splitting the exchange.
+    task_queue_.try_push([callback]() {
+        PacketIn request;
+        request.packet_id = PacketID::QUERY_DRIVER;
+        PacketOut reply;
+        if (i2c_write_blocking(0x01, reinterpret_cast<const uint8_t*>(&request), sizeof(request)) == ESP_OK &&
+            i2c_read_blocking(0x01, reinterpret_cast<uint8_t*>(&reply), sizeof(reply)) == ESP_OK &&
+            reply.packet_len == sizeof(reply) && reply.packet_id == PacketID::QUERY_DRIVER && reply.index == 0) {
+            callback(static_cast<DeviceDriverType>(reply.reserved[0]));
+        }
+    });
+}
+
 bool I2CDriver::write_diagnostic(const hybrid_wire::Frame& frame) {
     return task_queue_.try_push([this, frame]() {
         i2c_write_blocking(0x01, reinterpret_cast<const uint8_t*>(&frame), sizeof(frame));

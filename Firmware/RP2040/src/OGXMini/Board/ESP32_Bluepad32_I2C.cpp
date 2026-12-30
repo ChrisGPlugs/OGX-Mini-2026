@@ -21,6 +21,9 @@
 #if defined(CONFIG_OGXM_HYBRID_INSTALLER)
 #include "HybridInstaller/HybridInstaller.h"
 #endif
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+#include "HybridModeWire.h"
+#endif
 #include "Gamepad/Gamepad.h"
 #include "Gamepad/I2CWirePad.h"
 #include "TaskQueue/TaskQueue.h"
@@ -32,6 +35,9 @@ enum class PacketID : uint8_t {
     SET_DRIVER,
     RGB_STATUS = 4,
     DIAGNOSTICS = 5
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+    , REQUEST_DRIVER = hybrid_mode::request_id, QUERY_DRIVER = hybrid_mode::query_id
+#endif
 };
 
 #pragma pack(push, 1)
@@ -60,6 +66,12 @@ constexpr uint8_t I2C_ADDR = 0x01;
 
 static Gamepad _gamepads[MAX_GAMEPADS];
 static bool _uart_bridge_mode = false;
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+// Core0 owns persistent mode. IRQ only publishes explicit requests; the
+// boot mode is set before Core1 starts and stays fixed until reboot.
+static std::atomic<uint32_t> pending_mode_request{0};
+static DeviceDriverType boot_mode = DeviceDriverType::NONE;
+#endif
 #if defined(CONFIG_EN_RGB_REMOTE)
 static std::atomic<bool> rgb_connected{false};
 static std::atomic<uint32_t> rgb_last_status_ms{0};
@@ -89,8 +101,12 @@ static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
     static size_t count = 0;
     static PacketIn packet_in;
     static PacketOut packet_out;
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+    static bool mode_query = false;
+#else
     static DeviceDriverType current_device_type = 
         UserSettings::get_instance().get_current_driver();
+#endif
 
     switch (event) {
         case I2C_SLAVE_RECEIVE:
@@ -103,6 +119,10 @@ static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
             if (count == 0) {
                 break;
             }
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+            mode_query = hybrid_mode::valid_command(static_cast<uint8_t>(packet_in.packet_id), hybrid_mode::query_id,
+                count, packet_in.packet_len, packet_in.index);
+#endif
             switch (packet_in.packet_id) {
                 case PacketID::SET_PAD:
                     if (packet_in.index < MAX_GAMEPADS) {
@@ -121,6 +141,19 @@ static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
                     }
                     break;
 #endif
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+                case PacketID::SET_DRIVER:
+                    // Ignore legacy periodic ESP32 announcements, including
+                    // a newly programmed ESP32's default Xbox Original.
+                    break;
+                case PacketID::REQUEST_DRIVER:
+                    if (hybrid_mode::valid_command(static_cast<uint8_t>(packet_in.packet_id), hybrid_mode::request_id,
+                            count, packet_in.packet_len, packet_in.index) &&
+                        packet_in.device_type != DeviceDriverType::NONE) {
+                        pending_mode_request.store(static_cast<uint8_t>(packet_in.device_type), std::memory_order_release);
+                    }
+                    break;
+#else
                 case PacketID::SET_DRIVER:
                     if (packet_in.device_type != DeviceDriverType::NONE &&
                         packet_in.device_type != current_device_type) {
@@ -134,12 +167,24 @@ static inline void slave_handler(i2c_inst_t *i2c, i2c_slave_event_t event) {
                         );
                     }
                     break;
+#endif
                 default:
                     break;
             }
             count = 0;
             break;
         case I2C_SLAVE_REQUEST:
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+            if (mode_query) {
+                // Dedicated reply leaves RGB/rumble responses unmodified.
+                PacketOut reply{};
+                reply.packet_id = PacketID::QUERY_DRIVER;
+                reply.reserved[0] = static_cast<uint8_t>(boot_mode);
+                mode_query = false;
+                i2c_write_raw_blocking(i2c, reinterpret_cast<const uint8_t*>(&reply), reply.packet_len);
+                break;
+            }
+#endif
             if (packet_in.index < MAX_GAMEPADS) {
                 packet_out.index = packet_in.index;
                 packet_out.pad_out = _gamepads[packet_in.index].get_pad_out();
@@ -231,6 +276,9 @@ void esp32_bp32_i2c::initialize() {
         _uart_bridge_mode ? 
             DeviceDriverType::UART_BRIDGE : user_settings.get_current_driver();
 
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+    boot_mode = user_settings.get_current_driver();
+#endif
     DeviceManager::get_instance().initialize_driver(driver_type, _gamepads);
 }
 
@@ -258,6 +306,15 @@ void esp32_bp32_i2c::run() {
 
     while (true) {
         TaskQueue::Core0::process_tasks();
+#if defined(CONFIG_OGXM_DYNAMIGHT_DVD_DONGLE)
+        const auto requested = static_cast<DeviceDriverType>(pending_mode_request.exchange(0, std::memory_order_acq_rel));
+        auto& settings = UserSettings::get_instance();
+        if (hybrid_mode::should_apply(static_cast<uint8_t>(requested), static_cast<uint8_t>(boot_mode),
+                                      settings.is_valid_driver(requested))) {
+            diag::event(board_api::ms_since_boot(), "explicit ESP32 mode request %u", static_cast<unsigned>(requested));
+            settings.store_driver_type(requested);
+        }
+#endif
 #if defined(CONFIG_EN_RGB_REMOTE)
         const uint32_t now = board_api::ms_since_boot();
         poll_diagnostics(now);

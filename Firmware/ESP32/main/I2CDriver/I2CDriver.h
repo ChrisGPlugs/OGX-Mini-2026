@@ -11,6 +11,7 @@
 #include "UserSettings/DeviceDriverTypes.h"
 #if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
 #include "HybridDiagWire.h"
+#include "HybridModeWire.h"
 #endif
 
 class I2CDriver 
@@ -23,7 +24,11 @@ public:
         true;
 #endif
 
-    enum class PacketID : uint8_t { UNKNOWN = 0, SET_PAD, GET_PAD, SET_DRIVER, RGB_STATUS = 4 };
+    enum class PacketID : uint8_t { UNKNOWN = 0, SET_PAD, GET_PAD, SET_DRIVER, RGB_STATUS = 4
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+        , REQUEST_DRIVER = hybrid_mode::request_id, QUERY_DRIVER = hybrid_mode::query_id
+#endif
+    };
     enum class PacketResp : uint8_t { OK = 1, ERROR };
 
     #pragma pack(push, 1)
@@ -70,6 +75,8 @@ public:
 #if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
     void exchange_rgb(uint8_t address, bool connected);
     bool write_diagnostic(const hybrid_wire::Frame& frame);
+    void request_mode(DeviceDriverType mode);
+    void query_mode(std::function<void(DeviceDriverType)> callback);
 #endif
 
 private:

@@ -92,6 +92,8 @@ jobs:
         run: |
           g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/hybrid_diag_wire_test.cpp -o /tmp/hybrid_diag_wire_test
           /tmp/hybrid_diag_wire_test
+          g++ -std=c++20 -Wall -Wextra -Werror Firmware/RP2040/tests/hybrid_mode_test.cpp -o /tmp/hybrid_mode_test
+          /tmp/hybrid_mode_test
 
       - name: Check out companion WebApp contract
         uses: actions/checkout@v4

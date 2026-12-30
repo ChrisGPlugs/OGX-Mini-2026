@@ -8,6 +8,9 @@
 
 #include "Gamepad/Gamepad.h"
 #include "UserSettings/NVSHelper.h"
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+#include "BTManager/BTManager.h"
+#endif
 
 static constexpr uint32_t BUTTON_COMBO(const uint16_t& buttons, const uint8_t& dpad = 0)
 {
@@ -104,9 +107,11 @@ void UserSettings::initialize_flash()
     ESP_ERROR_CHECK(nvs_helper_.erase_all());
     OGXM_LOG("Initializing UserSettings\n");
 
+#if !defined(OGXM_DYNAMIGHT_DVD_DONGLE)
     current_driver_ = DEFAULT_DRIVER();
     uint8_t driver_type = static_cast<uint8_t>(current_driver_);
     ESP_ERROR_CHECK(nvs_helper_.write(DRIVER_TYPE_KEY(), &driver_type, sizeof(driver_type)));
+#endif
 
     uint8_t active_id = 1;
     for (uint8_t i = 0; i < MAX_GAMEPADS; i++)
@@ -127,6 +132,10 @@ void UserSettings::initialize_flash()
 
 DeviceDriverType UserSettings::get_current_driver()
 {
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    // The BLE settings UI reads the RP2040-reported mode, never old ESP NVS.
+    return rp_driver_.load(std::memory_order_relaxed);
+#else
     if (current_driver_ != DeviceDriverType::NONE)
     {
         return current_driver_;
@@ -143,7 +152,26 @@ DeviceDriverType UserSettings::get_current_driver()
 
     current_driver_ = DEFAULT_DRIVER();
     return current_driver_;
+#endif
 }
+
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+DeviceDriverType UserSettings::check_for_driver_request(const I2CDriver::PacketIn& packet_in, bool connected)
+{
+    const uint32_t combo = BUTTON_COMBO(packet_in.buttons, packet_in.dpad);
+    DeviceDriverType requested = DeviceDriverType::NONE;
+    if (connected) {
+        for (const auto& mapping : BUTTON_COMBO_MAP) {
+            if (mapping.combo == combo && is_valid_driver(mapping.driver)) {
+                requested = mapping.driver;
+                break;
+            }
+        }
+    }
+    return mode_hold_.update(connected, combo, static_cast<uint8_t>(requested), GP_CHECK_COUNT)
+        ? requested : DeviceDriverType::NONE;
+}
+#endif
 
 //Checks if button combo has been held for 3 seconds, returns true if mode has been changed
 bool UserSettings::check_for_driver_change(const I2CDriver::PacketIn& packet_in)
@@ -198,8 +226,13 @@ void UserSettings::store_driver_type(DeviceDriverType new_driver_type)
         return;
     }
 
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    // An explicit Bluetooth WebApp save is a request, not a second stored mode.
+    BTManager::get_instance().request_driver_type(new_driver_type);
+#else
     uint8_t new_driver = static_cast<uint8_t>(new_driver_type);
     nvs_helper_.write(DRIVER_TYPE_KEY(), &new_driver, sizeof(new_driver));
+#endif
 }
 
 void UserSettings::store_profile(const uint8_t index, UserProfile& profile)

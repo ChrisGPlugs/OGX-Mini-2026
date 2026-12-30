@@ -24,6 +24,9 @@ public:
     bool any_connected();
     bool is_connected(uint8_t index);
     I2CDriver::PacketIn get_packet_in(uint8_t index);
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    void request_driver_type(DeviceDriverType mode) { i2c_driver_.request_mode(mode); }
+#endif
 
 private:
     BTManager() = default;

@@ -166,6 +166,18 @@ void BTManager::driver_update_timer_cb(btstack_timer_source *ts)
     BTManager& bt_manager = get_instance();
     I2CDriver::PacketIn& packet_in = bt_manager.devices_.front().packet_in;
 
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    auto& settings = UserSettings::get_instance();
+    const auto requested = settings.check_for_driver_request(packet_in, bt_manager.is_connected(0));
+    if (requested != DeviceDriverType::NONE) {
+        bt_manager.request_driver_type(requested);
+    }
+    // Read-only mirror for Bluetooth WebApp GET_SETUP. It cannot overwrite
+    // the RP2040 stored mode even if the ESP32 was just reflashed.
+    bt_manager.i2c_driver_.query_mode([](DeviceDriverType mode) {
+        UserSettings::get_instance().report_rp_driver(mode);
+    });
+#else
     if (get_connected_bp32_device(0) &&
         UserSettings::get_instance().check_for_driver_change(packet_in))
     {
@@ -175,6 +187,7 @@ void BTManager::driver_update_timer_cb(btstack_timer_source *ts)
 
     //Notify pico of current driver type regardless of change
     bt_manager.send_driver_type(UserSettings::get_instance().get_current_driver());
+#endif
 
     btstack_run_loop_set_timer(ts, UserSettings::GP_CHECK_DELAY_MS);
     btstack_run_loop_add_timer(ts);
@@ -239,6 +252,14 @@ void BTManager::feedback_timer_cb(btstack_timer_source *ts)
 void BTManager::manage_connection(uint8_t index, bool connected)
 {
     devices_[index].connected.store(connected);
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    if (index == 0) {
+        // No held/stale combo may survive a controller session boundary.
+        devices_[index].packet_in.buttons = 0;
+        devices_[index].packet_in.dpad = 0;
+        UserSettings::get_instance().reset_driver_request();
+    }
+#endif
     if (connected)
     {
         if (!fb_timer_running_)

@@ -20,6 +20,12 @@ The RP2040 stores settings and computes the rendered colour; the ESP32 reads
 it using an additional 32-byte I2C request (ID 4, first pad data byte is 0/1
 connected), and receives R/G/B in the existing 8-byte response's three
 reserved bytes. The physical GRB output is via RMT, not Pico PIO.
+The RP2040 owns the saved output mode. DynaMight ESP32 sends only explicit
+controller combo or Bluetooth settings requests (I2C ID 6), never its own
+saved mode on boot. It reads the RP2040's actual mode with a dedicated ID 7
+query for the Bluetooth settings display. The RP2040 ignores legacy periodic
+SET_DRIVER packets on DynaMight; use matched firmware on both processors.
+Button combos retain their existing supported mode list and hold duration.
 The generic hybrid protocol and other targets remain unchanged.
 No connection for 60 seconds results in the dim heartbeat display, not a
 change to the ESP32 Bluetooth scan duty cycle.

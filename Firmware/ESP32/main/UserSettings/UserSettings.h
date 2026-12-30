@@ -26,6 +26,11 @@ public:
 
     DeviceDriverType get_current_driver();
     bool check_for_driver_change(const I2CDriver::PacketIn& packet_in);
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    DeviceDriverType check_for_driver_request(const I2CDriver::PacketIn& packet_in, bool connected);
+    void reset_driver_request() { mode_hold_.reset(); }
+    void report_rp_driver(DeviceDriverType mode) { rp_driver_.store(mode, std::memory_order_relaxed); }
+#endif
     
     UserProfile get_profile_by_index(const uint8_t index);
     UserProfile get_profile_by_id(const uint8_t profile_id);
@@ -46,6 +51,10 @@ private:
 
     NVSHelper& nvs_helper_{NVSHelper::get_instance()};
     DeviceDriverType current_driver_{DeviceDriverType::NONE};
+#if defined(OGXM_DYNAMIGHT_DVD_DONGLE)
+    hybrid_mode::Hold mode_hold_;
+    std::atomic<DeviceDriverType> rp_driver_{DeviceDriverType::NONE};
+#endif
 
     bool is_valid_driver(DeviceDriverType mode);
 
